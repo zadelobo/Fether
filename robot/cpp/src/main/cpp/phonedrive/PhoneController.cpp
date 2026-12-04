@@ -33,6 +33,7 @@ PhoneController::PhoneController(wpi::nt::NetworkTableInstance inst,
   m_listener = wpi::nt::NetworkTableListener::CreateListener(
       m_heartbeat, wpi::nt::EventFlags::VALUE_ALL,
       [this](const wpi::nt::Event&) {
+        m_lastSeenBeat.store(m_heartbeat.Get(), std::memory_order_relaxed);
         m_lastBeatMicros.store(Now(), std::memory_order_release);
       });
 }
@@ -43,6 +44,11 @@ int64_t PhoneController::Now() const {
 }
 
 int64_t PhoneController::GetMicrosSinceHeartbeat() const {
+  // Backstop for a missed listener event: a heartbeat value not seen yet is fresh now.
+  int64_t beat = m_heartbeat.Get();
+  if (m_lastSeenBeat.exchange(beat, std::memory_order_relaxed) != beat) {
+    m_lastBeatMicros.store(Now(), std::memory_order_release);
+  }
   int64_t last = m_lastBeatMicros.load(std::memory_order_acquire);
   return last < 0 ? -1 : Now() - last;
 }
