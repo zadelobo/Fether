@@ -87,7 +87,8 @@ class PhoneController {
   wpi::nt::StringSubscriber m_source;
   int64_t m_timeoutMicros;
   Clock m_clock;
-  std::atomic<int64_t> m_lastBeatMicros{-1};
+  mutable std::atomic<int64_t> m_lastBeatMicros{-1};
+  mutable std::atomic<int64_t> m_lastSeenBeat{0};
   // Declared last so it is destroyed first, before the state its callback touches.
   wpi::nt::NetworkTableListener m_listener;
 };
