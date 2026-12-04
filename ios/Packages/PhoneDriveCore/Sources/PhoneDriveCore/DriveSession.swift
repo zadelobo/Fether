@@ -87,6 +87,13 @@ public final class DriveSession: @unchecked Sendable {
 
     public func setHost(_ host: String) { client.setHost(host) }
 
+    /// Holds output at zero until the input has been neutral once. Call when the
+    /// input device changes (controller swapped, touch/gamepad switch) so a held
+    /// stick or trigger on the new device cannot move the robot.
+    public func requireNeutral() {
+        client.queue.async { [self] in latch.arm() }
+    }
+
     private func publishTick() {
         guard active else { return }
         let raw = input.current

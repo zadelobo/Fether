@@ -1,0 +1,46 @@
+# Generate the Xcode project with:  brew install xcodegen && xcodegen
+name: PhoneDrive
+options:
+  bundleIdPrefix: org.frc.phonedrive
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+packages:
+  PhoneDriveCore:
+    path: Packages/PhoneDriveCore
+targets:
+  PhoneDrive:
+    type: application
+    platform: iOS
+    sources:
+      - PhoneDrive
+    dependencies:
+      - package: PhoneDriveCore
+        product: PhoneDriveCore
+      - sdk: GameController.framework
+    info:
+      path: PhoneDrive/Info.plist
+      properties:
+        CFBundleDisplayName: PhoneDrive
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        NSLocalNetworkUsageDescription: "PhoneDrive connects to your robot's NetworkTables server on the local network to send driver inputs."
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        GCSupportsControllerUserInteraction: true
+        GCSupportedGameControllers:
+          - ProfileName: ExtendedGamepad
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.frc.phonedrive.app
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_PREVIEWS: YES
