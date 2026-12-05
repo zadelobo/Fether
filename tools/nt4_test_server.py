@@ -1,7 +1,7 @@
-"""Runs a real ntcore NT4 server and checks what a PhoneDrive client publishes.
+"""Runs a real ntcore NT4 server and checks what a Fether client publishes.
 
 pip install pyntcore
-python3 tools/nt4_test_server.py --seconds 8      # then start the app or phonedrive-cli
+python3 tools/nt4_test_server.py --seconds 8      # then start the app or fether-cli
 
 Prints every value received, then a summary: topics seen, update rate,
 heartbeat monotonicity, largest heartbeat gap, and the final axes value.
@@ -26,10 +26,10 @@ def main() -> int:
     inst = ntcore.NetworkTableInstance.create()
     inst.startServer(listen_address="127.0.0.1", port3=0, port4=args.port)
     opts = ntcore.PubSubOptions(sendAll=True, keepDuplicates=True, pollStorage=100)
-    axes = inst.getDoubleArrayTopic("/PhoneDrive/axes").subscribe([], opts)
-    buttons = inst.getBooleanArrayTopic("/PhoneDrive/buttons").subscribe([], opts)
-    hb = inst.getIntegerTopic("/PhoneDrive/heartbeat").subscribe(0, opts)
-    source = inst.getStringTopic("/PhoneDrive/source").subscribe("", opts)
+    axes = inst.getDoubleArrayTopic("/Fether/axes").subscribe([], opts)
+    buttons = inst.getBooleanArrayTopic("/Fether/buttons").subscribe([], opts)
+    hb = inst.getIntegerTopic("/Fether/heartbeat").subscribe(0, opts)
+    source = inst.getStringTopic("/Fether/source").subscribe("", opts)
 
     beats, beat_times, axes_vals, button_vals, sources = [], [], [], [], []
     clients_seen = set()
@@ -59,7 +59,7 @@ def main() -> int:
     print(f"final axes: {axes_vals[-1] if axes_vals else None}")
 
     checks = {
-        "client name prefix": any(c.startswith("PhoneDrive-") for c in clients_seen),
+        "client name prefix": any(c.startswith("Fether-") for c in clients_seen),
         "received heartbeats": len(beats) > 10,
         "rate 40-60 Hz": 40 <= rate <= 60,
         "heartbeat monotonic": monotonic,

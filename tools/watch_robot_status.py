@@ -1,5 +1,5 @@
 """Connects to a robot (or robot simulation) as an NT4 client and records the
-example project's /PhoneDriveDemo status topics, to check the watchdog end to end.
+example project's /FetherDemo status topics, to check the watchdog end to end.
 
 python3 tools/watch_robot_status.py --host 127.0.0.1 --seconds 10
 Prints each change of PhoneConnected with a timestamp and the heartbeat age.
@@ -20,9 +20,9 @@ def main() -> None:
     inst.setServer(args.host, ntcore.NetworkTableInstance.kDefaultPort4)
     start_client = getattr(inst, "startClient4", None) or inst.startClient
     start_client("status-watcher")
-    connected = inst.getBooleanTopic("/PhoneDriveDemo/PhoneConnected").subscribe(False)
-    source = inst.getStringTopic("/PhoneDriveDemo/InputSource").subscribe("")
-    age = inst.getDoubleTopic("/PhoneDriveDemo/HeartbeatAgeMs").subscribe(-1)
+    connected = inst.getBooleanTopic("/FetherDemo/PhoneConnected").subscribe(False)
+    source = inst.getStringTopic("/FetherDemo/InputSource").subscribe("")
+    age = inst.getDoubleTopic("/FetherDemo/HeartbeatAgeMs").subscribe(-1)
 
     start = time.monotonic()
     last = None

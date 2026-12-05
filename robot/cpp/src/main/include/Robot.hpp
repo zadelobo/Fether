@@ -1,6 +1,6 @@
 #pragma once
 
-#include "phonedrive/CommandPhoneController.hpp"
+#include "fether/CommandFetherController.hpp"
 #include "wpi/drive/DifferentialDrive.hpp"
 #include "wpi/framework/TimedRobot.hpp"
 #include "wpi/nt/BooleanTopic.hpp"
@@ -9,21 +9,27 @@
 #include "wpi/nt/StringTopic.hpp"
 
 /**
- * PhoneDrive example: arcade drive from the phone's left stick (forward) and
- * right stick (turn). Hold button 1 for half speed. Connection state, motor
- * outputs and a simulated pose are published under /PhoneDriveDemo for Elastic
- * or AdvantageScope.
+ * Fether example: arcade drive from the phone's left stick (forward) and
+ * right stick (turn). Hold button 1 for half speed.
+ *
+ * The target Systemcore setup has no public DS protocol, so WPILib's own
+ * enable/teleop/autonomous never engage from a real Driver Station: the
+ * phone's own enabled/mode/estop topics drive everything instead, and
+ * RobotPeriodic (not TeleopPeriodic) does the driving. A demo autonomous
+ * mode, bound to m_phone.Autonomous(), drives forward briefly then stops.
+ *
+ * Connection state, motor outputs and a simulated pose are published under
+ * /FetherDemo for Elastic or AdvantageScope.
  */
 class Robot : public wpi::TimedRobot {
  public:
   Robot();
   void RobotPeriodic() override;
-  void TeleopPeriodic() override;
   void DisabledInit() override;
   void SimulationPeriodic() override;
 
  private:
-  phonedrive::CommandPhoneController m_phone;
+  fether::CommandFetherController m_phone;
 
   double m_leftOutput = 0;
   double m_rightOutput = 0;
@@ -38,4 +44,6 @@ class Robot : public wpi::TimedRobot {
   wpi::nt::DoublePublisher m_heartbeatAgePub;
   wpi::nt::DoubleArrayPublisher m_outputsPub;
   wpi::nt::DoubleArrayPublisher m_posePub;
+  wpi::nt::BooleanPublisher m_phoneEnabledPub;
+  wpi::nt::StringPublisher m_phoneModePub;
 };

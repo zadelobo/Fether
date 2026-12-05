@@ -1,37 +1,43 @@
 # Generate the Xcode project with:  brew install xcodegen && xcodegen
-name: PhoneDrive
+name: Fether
 options:
-  bundleIdPrefix: org.frc.phonedrive
+  bundleIdPrefix: com.boscostixs
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
 packages:
-  PhoneDriveCore:
-    path: Packages/PhoneDriveCore
+  FetherCore:
+    path: Packages/FetherCore
 targets:
-  PhoneDrive:
+  Fether:
     type: application
     platform: iOS
     sources:
-      - PhoneDrive
+      - Fether
     dependencies:
-      - package: PhoneDriveCore
-        product: PhoneDriveCore
+      - package: FetherCore
+        product: FetherCore
       - sdk: GameController.framework
     info:
-      path: PhoneDrive/Info.plist
+      path: Fether/Info.plist
       properties:
-        CFBundleDisplayName: PhoneDrive
+        CFBundleDisplayName: Fether
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
-        UILaunchScreen: {}
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+          UIImageName: LaunchMark
+          UIImageRespectsSafeAreaInsets: false
+        UIAppFonts:
+          - Geist.ttf
+          - GeistMono.ttf
         UIRequiresFullScreen: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
-        NSLocalNetworkUsageDescription: "PhoneDrive connects to your robot's NetworkTables server on the local network to send driver inputs."
+        NSLocalNetworkUsageDescription: "Fether connects to your robot's NetworkTables server on the local network to send driver inputs."
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         GCSupportsControllerUserInteraction: true
@@ -39,8 +45,9 @@ targets:
           - ProfileName: ExtendedGamepad
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.frc.phonedrive.app
+        PRODUCT_BUNDLE_IDENTIFIER: com.boscostixs.Fether
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         CODE_SIGN_STYLE: Automatic
         ENABLE_PREVIEWS: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
