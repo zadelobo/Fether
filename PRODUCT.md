@@ -1,0 +1,49 @@
+# Product
+
+<!-- impeccable:product-schema 1 -->
+
+## Platform
+
+ios
+
+## Users
+
+FRC team drivers and pit crew (students) holding an iPhone in landscape: practice driving, pit testing, and outreach demos. Often under bright gym lights or outdoors, in noisy environments, with time pressure and quick one-handed grabs. Confirmed. Outreach visitors picking it up cold were not selected as a target audience.
+
+## Product Purpose
+
+Fether drives an FRC Systemcore robot from an iPhone: on-screen sticks and buttons, or a USB/Bluetooth game controller. The phone publishes driver input, a Teleop/Auto mode, and Enable/E-Stop requests to robot code over NetworkTables 4, and shows robot state and log lines. Success: a driver connects, enables, and drives with confidence, and can stop instantly.
+
+## Positioning
+
+A tether to the robot that weighs almost nothing: no Driver Station laptop, just the phone. The name is a portmanteau, "tether" + "feather": the light version of the tether.
+
+## Operating Context
+
+Landscape only, iPhone only, iOS 17+. Local network to the robot (NT4 over WebSocket, port 5810). Intended for practice, outreach and pit testing. Not competition (FMS supports only the official Driver Station). The phone does not enable WPILib itself; robot-side `FetherController` gates input on the phone's Enable and mode.
+
+## Capabilities and Constraints
+
+- Screens: main drive screen (top bar with connection status, control bar with mode picker, Enable/Disable, E-Stop, robot state chip, Log), floating touch sticks, button grid, gamepad panel, Settings sheet, Log sheet.
+- Safety-critical affordances (E-STOP, Enable, connection state) must never be ambiguous or decoratively obscured.
+- No existing logo, app icon, or Assets.xcassets; no launch screen beyond the empty default.
+- Naming: the product name is **Fether** (not "Feather"). The codebase was renamed from PhoneDrive to Fether everywhere, including the `/Fether/...` NT topics, the `FetherController` robot libraries, and the CLI. Robots running an older library must be updated.
+
+## Brand Commitments
+
+Name: Fether. Concept: tether + feather (a light tether). No other binding assets, colors, or fonts.
+
+## Evidence on Hand
+
+README.md describes setup, wire format, safety model. No screenshots, logos, or marks exist. Do not fabricate user numbers or team names.
+
+## Product Principles
+
+1. Safety state is always legible at a glance: stopped, disabled, enabled, and disconnected must be unmistakable even in glare.
+2. Light, not flimsy: the brand idea is lightness, but controls must feel precise and trustworthy.
+3. The controls are the interface; chrome stays out of the driver's thumbs.
+4. One name everywhere: Fether in the app, repo, robot libraries and docs.
+
+## Accessibility & Inclusion
+
+High contrast for outdoor/gym glare; state must not rely on color alone (text labels and shapes accompany color). Large hit targets for stressed, one-handed use.
