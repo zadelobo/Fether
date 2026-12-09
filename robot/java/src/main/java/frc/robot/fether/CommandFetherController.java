@@ -30,6 +30,27 @@ public class CommandFetherController extends FetherController {
     return new Trigger(() -> getRawButton(button));
   }
 
+  /** Trigger for a D-pad angle (0, 45, ... 315); diagonals do not trigger the cardinals. */
+  public Trigger pov(int angle) {
+    return new Trigger(() -> getPOV() == angle);
+  }
+
+  public Trigger povUp() {
+    return pov(0);
+  }
+
+  public Trigger povRight() {
+    return pov(90);
+  }
+
+  public Trigger povDown() {
+    return pov(180);
+  }
+
+  public Trigger povLeft() {
+    return pov(270);
+  }
+
   /** True while the phone is connected and fresh. */
   public Trigger connected() {
     return new Trigger(this::isConnected);
@@ -48,10 +69,5 @@ public class CommandFetherController extends FetherController {
   /** True while {@link #isAutonomous()}. */
   public Trigger autonomous() {
     return new Trigger(this::isAutonomous);
-  }
-
-  /** True while {@link #isEstopped()}. */
-  public Trigger estopped() {
-    return new Trigger(this::isEstopped);
   }
 }

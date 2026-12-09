@@ -12,7 +12,7 @@ FRC team drivers and pit crew (students) holding an iPhone in landscape: practic
 
 ## Product Purpose
 
-Fether drives an FRC Systemcore robot from an iPhone: on-screen sticks and buttons, or a USB/Bluetooth game controller. The phone publishes driver input, a Teleop/Auto mode, and Enable/E-Stop requests to robot code over NetworkTables 4, and shows robot state and log lines. Success: a driver connects, enables, and drives with confidence, and can stop instantly.
+Fether drives an FRC Systemcore robot from an iPhone: on-screen sticks and buttons, or a USB/Bluetooth game controller. The phone publishes driver input, a Teleop/Auto mode, and Enable requests to robot code over NetworkTables 4, and shows robot state and log lines. Success: a driver connects, enables, and drives with confidence, and can disable instantly.
 
 ## Positioning
 
@@ -24,8 +24,8 @@ Landscape only, iPhone only, iOS 17+. Local network to the robot (NT4 over WebSo
 
 ## Capabilities and Constraints
 
-- Screens: main drive screen (top bar with connection status, control bar with mode picker, Enable/Disable, E-Stop, robot state chip, Log), floating touch sticks, button grid, gamepad panel, Settings sheet, Log sheet.
-- Safety-critical affordances (E-STOP, Enable, connection state) must never be ambiguous or decoratively obscured.
+- Screens: main drive screen (top bar with connection status, control bar with mode picker, Enable/Disable, robot state chip, Log), floating touch sticks, button grid, gamepad panel, Settings sheet, Log sheet.
+- Safety-critical affordances (Enable/Disable, connection state) must never be ambiguous or decoratively obscured.
 - No existing logo, app icon, or Assets.xcassets; no launch screen beyond the empty default.
 - Naming: the product name is **Fether** (not "Feather"). The codebase was renamed from PhoneDrive to Fether everywhere, including the `/Fether/...` NT topics, the `FetherController` robot libraries, and the CLI. Robots running an older library must be updated.
 

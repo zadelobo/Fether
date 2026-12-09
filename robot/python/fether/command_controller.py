@@ -12,12 +12,28 @@ class CommandFetherController(FetherController):
         """Trigger for a 1-based button, polled on the scheduler's default loop."""
         return Trigger(lambda: self.get_raw_button(button))
 
+    def pov(self, angle: int) -> Trigger:
+        """Trigger for a D-pad angle (0, 45, ... 315); diagonals do not trigger the cardinals."""
+        return Trigger(lambda: self.get_pov() == angle)
+
+    def pov_up(self) -> Trigger:
+        return self.pov(0)
+
+    def pov_right(self) -> Trigger:
+        return self.pov(90)
+
+    def pov_down(self) -> Trigger:
+        return self.pov(180)
+
+    def pov_left(self) -> Trigger:
+        return self.pov(270)
+
     def connected(self) -> Trigger:
         """True while the phone is connected and fresh."""
         return Trigger(self.is_connected)
 
     def enabled(self) -> Trigger:
-        """True while the phone is connected, fresh, enabled and not e-stopped."""
+        """True while the phone is connected, fresh and enabled."""
         return Trigger(self.is_enabled)
 
     def teleop(self) -> Trigger:
@@ -27,7 +43,3 @@ class CommandFetherController(FetherController):
     def autonomous(self) -> Trigger:
         """True while enabled and the phone requests autonomous mode."""
         return Trigger(self.is_autonomous)
-
-    def estopped(self) -> Trigger:
-        """True while the phone's e-stop is latched."""
-        return Trigger(self.is_estopped)

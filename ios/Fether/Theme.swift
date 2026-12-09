@@ -27,6 +27,14 @@ enum Theme {
     static let radius: CGFloat = 4
     /// One gap between every sibling control and panel.
     static let gap: CGFloat = 12
+    /// Smallest touch target on any control.
+    static let minTouch: CGFloat = 44
+    /// Screen-edge insets for the drive screen.
+    static let edge: CGFloat = 12
+    static let edgeTop: CGFloat = 14
+    static let edgeBottom: CGFloat = 8
+    /// Command row height: Enable is the largest control.
+    static let enableHeight: CGFloat = 52
     /// Width of the center column (button grid, Enable) so the top row and panels share columns.
     static let centerWidth: CGFloat = 340
 }
@@ -141,5 +149,59 @@ struct StationMark: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
+    }
+}
+
+// MARK: Sheets
+
+extension View {
+    /// Settings and Log: same ground, rules, type and ink as the drive screen.
+    /// Flat rows between hairlines, no grouped-card corners, no system blue.
+    func fetherList() -> some View {
+        self
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(Theme.enamel)
+            .listRowBackground(Theme.enamelRaised)
+            .listRowSeparatorTint(Theme.hairline)
+            .font(.fetherBody)
+            .foregroundStyle(Theme.porcelain)
+            .tint(Theme.accent)
+            .toolbarBackground(Theme.enamel, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+    }
+}
+
+/// Section title in the app's mono caption voice.
+struct SheetHeader: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.fetherCaption)
+            .foregroundStyle(Theme.porcelainDim)
+            .listRowInsets(EdgeInsets(top: 16, leading: 16, bottom: 4, trailing: 16))
+    }
+}
+
+struct SheetFooter: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.fether(.footnote, size: 13))
+            .foregroundStyle(Theme.porcelainDim)
+    }
+}
+
+/// The selected marker: ink, not blue. Color stays reserved for state.
+struct SelectedMark: View {
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: 14, weight: .bold))
+            .foregroundStyle(Theme.accent)
+            .accessibilityLabel("Selected")
     }
 }

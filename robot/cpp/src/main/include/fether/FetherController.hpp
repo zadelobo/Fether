@@ -32,14 +32,12 @@ namespace fether {
  * does not depend on how often robot code calls this class or on the phone's
  * clock.
  *
- * Enable / mode / e-stop: WPILib's real Driver Station enable cannot be used
- * here (the Systemcore DS protocol is not public), so the phone publishes its
- * own enabled/mode/estop topics and this class derives the state the robot
- * should honor. IsEnabled() requires a connected phone, the enabled topic
- * true, and no latched e-stop. An e-stop latches as soon as a fresh estop
- * report arrives true, and stays latched (even through staleness or a
- * disconnect) until a fresh, connected report arrives false, or the robot
- * process restarts. GetRawAxis/GetRawButton (and the GetLeftX/GetRightY
+ * Enable / mode: WPILib's real Driver Station enable cannot be used here (the
+ * Systemcore DS protocol is not public), so the phone publishes its own
+ * enabled/mode topics and this class derives the state the robot should
+ * honor. IsEnabled() requires a connected phone and the enabled topic true.
+ * Disabling (on the phone, or by disconnecting/going stale) is the only way
+ * to stop the robot. GetRawAxis/GetRawButton (and the GetLeftX/GetRightY
  * helpers) read zero/false unless IsEnabled(); GetButtonCount/GetSource stay
  * gated on IsConnected() only, same as before.
  *
@@ -80,14 +78,17 @@ class FetherController {
   /** Button state, 1-based; false if out of range or not IsEnabled(). */
   bool GetRawButton(int button) const;
 
+  /**
+   * D-pad as a WPILib POV angle: 0 up, 90 right, 180 down, 270 left, diagonals
+   * in between (45, 135, ...). -1 when released or not IsEnabled().
+   */
+  int GetPOV() const;
+
   /** True while heartbeats arrive within the staleness timeout. */
   bool IsConnected() const;
 
-  /** True while connected, the phone's enabled topic is true, and not estopped. */
+  /** True while connected and the phone's enabled topic is true. */
   bool IsEnabled() const;
-
-  /** True while latched by a fresh estop report; cleared only by a fresh "false". */
-  bool IsEstopped() const;
 
   /** IsEnabled() && the phone is requesting teleop mode. */
   bool IsTeleop() const;
@@ -126,11 +127,11 @@ class FetherController {
   bool IsConnectedRaw() const;
 
   /**
-   * Evaluates connected/enabled/mode/estop once, updates the latch, republishes
-   * /robot/state on change, and logs each transition once. Idempotent: calling
-   * it again without any underlying change does nothing further. Mutex-guarded
-   * so it can run from the heartbeat listener thread and from robot code
-   * polling the public getters below.
+   * Evaluates connected/enabled/mode once, republishes /robot/state on change,
+   * and logs each transition once. Idempotent: calling it again without any
+   * underlying change does nothing further. Mutex-guarded so it can run from
+   * the heartbeat listener thread and from robot code polling the public
+   * getters below.
    */
   void EvaluateState() const;
 
@@ -141,11 +142,11 @@ class FetherController {
 
   wpi::nt::DoubleArraySubscriber m_axes;
   wpi::nt::BooleanArraySubscriber m_buttons;
+  wpi::nt::IntegerSubscriber m_pov;
   wpi::nt::IntegerSubscriber m_heartbeat;
   wpi::nt::StringSubscriber m_source;
   wpi::nt::StringSubscriber m_mode;
   wpi::nt::BooleanSubscriber m_enabledSub;
-  wpi::nt::BooleanSubscriber m_estopSub;
   mutable wpi::nt::StringPublisher m_statePub;
   mutable wpi::nt::StringArrayPublisher m_logPub;
   int64_t m_timeoutMicros;
@@ -154,9 +155,7 @@ class FetherController {
   mutable std::atomic<int64_t> m_lastSeenBeat{0};
 
   mutable std::mutex m_mutex;
-  // Latched e-stop state and the previously observed values, used to detect
-  // and log each transition exactly once.
-  mutable bool m_estopLatched = false;
+  // Previously observed values, used to detect and log each transition exactly once.
   mutable bool m_wasConnected = false;
   mutable bool m_wasEnabled = false;
   mutable std::string m_lastMode;
@@ -165,7 +164,6 @@ class FetherController {
   mutable bool m_cachedConnected = false;
   mutable bool m_cachedEnabled = false;
   mutable std::string m_cachedMode;
-  mutable bool m_cachedEstopped = false;
   mutable std::vector<std::string> m_log;
   mutable uint64_t m_seq = 0;
 

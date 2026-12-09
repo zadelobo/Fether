@@ -102,5 +102,5 @@ public struct LogBook: Sendable {
 
 /// Robot-reported drive state from `/Fether/robot/state`.
 public enum RobotState: String, Sendable {
-    case disabled, teleop, auto, estop
+    case disabled, teleop, auto
 }

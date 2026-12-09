@@ -14,9 +14,10 @@
  *
  * The target Systemcore setup has no public DS protocol, so WPILib's own
  * enable/teleop/autonomous never engage from a real Driver Station: the
- * phone's own enabled/mode/estop topics drive everything instead, and
- * RobotPeriodic (not TeleopPeriodic) does the driving. A demo autonomous
- * mode, bound to m_phone.Autonomous(), drives forward briefly then stops.
+ * robot is enabled only while the phone is connected, fresh, and its enabled
+ * topic is true. The phone's own enabled/mode topics drive everything
+ * instead, and RobotPeriodic (not TeleopPeriodic) does the driving. A demo
+ * autonomous mode, bound to m_phone.Autonomous(), drives forward briefly then stops.
  *
  * Connection state, motor outputs and a simulated pose are published under
  * /FetherDemo for Elastic or AdvantageScope.

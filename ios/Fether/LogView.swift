@@ -28,21 +28,26 @@ struct LogView: View {
                         .listRowBackground(Color.clear)
                         .id(entry.id)
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .background(Theme.enamel)
+                .fetherList()
                 .overlay {
                     if entries.isEmpty {
-                        ContentUnavailableView("No log lines", systemImage: "text.alignleft",
-                                               description: Text(emptyHint))
+                        VStack(spacing: 8) {
+                            StationMark(state: .idle, size: 14)
+                            Text("No log lines")
+                                .font(.fetherMono(.body, size: 16, weight: .semibold))
+                                .foregroundStyle(Theme.porcelain)
+                            Text(emptyHint)
+                                .font(.fetherCaption)
+                                .foregroundStyle(Theme.porcelainDim)
+                                .multilineTextAlignment(.center)
+                        }
+                        .padding(32)
                     }
                 }
                 .onChange(of: entries.last?.id) { _, id in
                     if autoScroll, frozen == nil, let id { proxy.scrollTo(id, anchor: .bottom) }
                 }
             }
-            .toolbarBackground(Theme.enamel, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
             .navigationTitle("Robot log")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -58,7 +63,7 @@ struct LogView: View {
                     }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Menu("Options", systemImage: "line.3.horizontal.decrease.circle") {
+                    Menu("Filters", systemImage: "line.3.horizontal.decrease.circle") {
                         Picker("Minimum level", selection: $minLevelRaw) {
                             ForEach(LogLevel.allCases, id: \.rawValue) { Text($0.label.capitalized).tag($0.rawValue) }
                         }
@@ -73,29 +78,30 @@ struct LogView: View {
                 }
             }
         }
+        .tint(Theme.accent)
     }
 
     private var emptyHint: String {
         model.connection.isConnected
-            ? "The robot publishes log lines through the Fether library (phone.logInfo(...)). Lower the minimum level in Options to see more."
+            ? "Nothing at this level yet. Lower the minimum level in Filters to see more."
             : "Connect to the robot to see its log."
     }
 
     private func row(_ e: LogEntry) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(e.time, format: .dateTime.hour().minute().second())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.porcelainDim)
             Text(e.level.label)
-                .font(.caption2.weight(.bold).monospaced())
+                .font(.fetherMono(.caption2, size: 11, weight: .bold))
                 .foregroundStyle(color(e.level))
                 .frame(width: 44, alignment: .leading)
             Text(e.origin == .app ? "app" : "bot")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.porcelainDim)
             Text(e.text)
-                .foregroundStyle(e.origin == .app ? Color.secondary : Color.primary)
+                .foregroundStyle(e.origin == .app ? Theme.porcelainDim : Theme.porcelain)
                 .lineLimit(wrap ? nil : 1)
         }
-        .font(.caption.monospaced())
+        .font(.fetherCaption)
     }
 
     private func color(_ level: LogLevel) -> Color {

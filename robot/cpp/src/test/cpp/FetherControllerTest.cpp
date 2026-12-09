@@ -23,11 +23,11 @@ struct FakePhone {
   explicit FakePhone(wpi::nt::NetworkTableInstance inst)
       : axes{inst.GetDoubleArrayTopic("/Fether/axes").Publish()},
         buttons{inst.GetBooleanArrayTopic("/Fether/buttons").Publish()},
+        pov{inst.GetIntegerTopic("/Fether/pov").Publish()},
         heartbeat{inst.GetIntegerTopic("/Fether/heartbeat").Publish()},
         source{inst.GetStringTopic("/Fether/source").Publish()},
         mode{inst.GetStringTopic("/Fether/mode").Publish()},
-        enabled{inst.GetBooleanTopic("/Fether/enabled").Publish()},
-        estop{inst.GetBooleanTopic("/Fether/estop").Publish()} {}
+        enabled{inst.GetBooleanTopic("/Fether/enabled").Publish()} {}
 
   void Send(std::vector<double> a, std::vector<int> b) {
     axes.Set(a);
@@ -37,11 +37,11 @@ struct FakePhone {
 
   wpi::nt::DoubleArrayPublisher axes;
   wpi::nt::BooleanArrayPublisher buttons;
+  wpi::nt::IntegerPublisher pov;
   wpi::nt::IntegerPublisher heartbeat;
   wpi::nt::StringPublisher source;
   wpi::nt::StringPublisher mode;
   wpi::nt::BooleanPublisher enabled;
-  wpi::nt::BooleanPublisher estop;
   int64_t beat = 0;
 };
 
@@ -213,53 +213,6 @@ TEST_CASE("Real clock: connected after a heartbeat, stale 250 ms later") {
   wpi::nt::NetworkTableInstance::Destroy(inst);
 }
 
-TEST_CASE("Estop latches on a fresh true and survives staleness; only a fresh false clears it") {
-  Fixture f;
-  f.phone.enabled.Set(true);
-  f.phone.mode.Set("teleop");
-  f.SendAndWait({0.5, 0, 0, 0}, {});
-  CHECK(f.controller.IsEnabled());
-  CHECK_FALSE(f.controller.IsEstopped());
-
-  f.phone.estop.Set(true);
-  f.SendAndWait({0.5, 0, 0, 0}, {});
-  CHECK(f.controller.IsEstopped());
-  CHECK_FALSE(f.controller.IsEnabled());
-  CHECK(f.controller.GetRawAxis(0) == 0.0);
-
-  // The phone goes stale while latched; the latch must survive.
-  f.now += 300'000;
-  CHECK_FALSE(f.controller.IsConnected());
-  CHECK(f.controller.IsEstopped());
-
-  // A fresh update that still reports estop=true keeps it latched.
-  f.phone.estop.Set(true);
-  f.SendAndWait({0.5, 0, 0, 0}, {});
-  CHECK(f.controller.IsEstopped());
-
-  // Only a fresh, connected false clears the latch.
-  f.phone.estop.Set(false);
-  f.SendAndWait({0.5, 0, 0, 0}, {});
-  CHECK_FALSE(f.controller.IsEstopped());
-  CHECK(f.controller.IsEnabled());
-  CHECK(f.controller.GetRawAxis(0) == 0.5);
-}
-
-TEST_CASE("Estop clears on disconnect is not enough; it needs a fresh connected false") {
-  Fixture f;
-  f.phone.enabled.Set(true);
-  f.phone.estop.Set(true);
-  f.SendAndWait({0, 0, 0, 0}, {});
-  CHECK(f.controller.IsEstopped());
-
-  // Reconnecting without changing estop keeps it latched.
-  f.now += 300'000;
-  CHECK_FALSE(f.controller.IsConnected());
-  f.SendAndWait({0, 0, 0, 0}, {});
-  CHECK(f.controller.IsConnected());
-  CHECK(f.controller.IsEstopped());
-}
-
 TEST_CASE("Mode selects IsTeleop/IsAutonomous, both gated on enabled") {
   Fixture f;
   f.phone.mode.Set("teleop");
@@ -307,7 +260,7 @@ TEST_CASE("Log ring buffer formats entries, caps at 50, and keeps a rising seque
   CHECK(entries.back() == "62\tdebug\tfiller");
 }
 
-TEST_CASE("Robot state echoes disabled/teleop/auto/estop and publishes once at construction") {
+TEST_CASE("Robot state echoes disabled/teleop/auto and publishes once at construction") {
   Fixture f;
   CHECK(f.WaitState("disabled"));
 
@@ -323,14 +276,19 @@ TEST_CASE("Robot state echoes disabled/teleop/auto/estop and publishes once at c
   f.phone.enabled.Set(false);
   f.SendAndWait({0, 0, 0, 0}, {});
   CHECK(f.WaitState("disabled"));
+}
 
+TEST_CASE("POV reads through when enabled and rejects bad angles") {
+  Fixture f;
   f.phone.enabled.Set(true);
-  f.phone.estop.Set(true);
-  f.SendAndWait({0, 0, 0, 0}, {});
-  CHECK(f.WaitState("estop"));
-
-  // The latch keeps the echoed state "estop" even once the phone goes stale.
-  f.now += 300'000;
-  CHECK_FALSE(f.controller.IsConnected());
-  CHECK(f.state.Get() == "estop");
+  f.phone.pov.Set(135);
+  f.SendAndWait({0, 0, 0, 0}, {0});
+  CHECK(f.controller.GetPOV() == 135);
+  f.phone.pov.Set(100);
+  f.SendAndWait({0, 0, 0, 0}, {0});
+  CHECK(f.controller.GetPOV() == -1);
+  f.phone.pov.Set(90);
+  f.phone.enabled.Set(false);
+  f.SendAndWait({0, 0, 0, 0}, {0});
+  CHECK(f.controller.GetPOV() == -1);
 }
