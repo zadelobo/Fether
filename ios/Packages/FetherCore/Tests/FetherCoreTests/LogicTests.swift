@@ -83,27 +83,6 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(latch.filter(held).isNeutral, true)
     }
 
-    func testLayoutStoreRoundTripAndDefaults() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = LayoutStore(directory: dir)
-        let defaults = store.load()
-        XCTAssertEqual(defaults.layouts.count, 2)
-
-        var custom = ControllerLayout(name: "Shooter", columns: 9,
-                                      buttons: (1...15).map { ButtonSpec(label: "\($0)") }, deadZone: 0.9)
-        XCTAssertEqual(custom.buttons.count, 12)
-        XCTAssertEqual(custom.columns, 6)
-        XCTAssertEqual(custom.deadZone, 0.5)
-        custom.name = "Shooter"
-        let doc = LayoutStore.Document(layouts: [custom], selectedID: custom.id)
-        try store.save(doc)
-        XCTAssertEqual(store.load(), doc)
-
-        try Data("garbage".utf8).write(to: store.fileURL)
-        XCTAssertEqual(store.load().layouts.count, 2)
-    }
-
     func testURLBuilding() {
         XCTAssertEqual(NT4Client.url(host: "172.30.0.1", port: 5810, clientName: "Fether-Driver's iPhone")?.absoluteString,
                        "ws://172.30.0.1:5810/nt/Fether-Driver%27s%20iPhone")

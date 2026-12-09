@@ -1,130 +1,151 @@
 import SwiftUI
 import FetherCore
 
-struct SettingsView: View {
+struct SettingsTab: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
     @State private var customHost = ""
     @State private var hostError: String?
+    @State private var tutorialQueued = false
+    @FocusState private var focus: Field?
+
+    private enum Field { case host, name }
 
     var body: some View {
         @Bindable var model = model
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(HostPreset.all) { preset in
-                        Button {
-                            model.host = preset.host
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(preset.name).font(.fetherBody)
-                                    Text(preset.host).font(.fetherCaption).foregroundStyle(Theme.porcelainDim)
-                                }
-                                Spacer()
-                                if model.host == preset.host { SelectedMark() }
-                            }
-                            .frame(minHeight: 44)
+        ScrollView {
+            VStack(spacing: 22) {
+                VStack(spacing: 8) {
+                    SectionLabel("Connection")
+                    Plate {
+                        ForEach(HostPreset.all) { preset in
+                            presetRow(preset)
+                            Rule()
                         }
-                        .foregroundStyle(Theme.porcelain)
+                        HStack(spacing: 10) {
+                            TextField("", text: $customHost,
+                                      prompt: Text("Custom address, e.g. 10.23.67.2").foregroundStyle(Theme.porcelainDim))
+                                .focused($focus, equals: .host)
+                                .onChange(of: customHost) { _, _ in hostError = nil }
+                                .keyboardType(.numbersAndPunctuation)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .submitLabel(.done)
+                                .onSubmit(applyCustom)
+                                .font(.fetherMono(.body, size: 15))
+                            Button("Use", action: applyCustom)
+                                .buttonStyle(InkButtonStyle(height: 34))
+                                .disabled(customHost.trimmingCharacters(in: .whitespaces).isEmpty)
+                            if !HostPreset.all.contains(where: { $0.host == model.host }) { SelectedMark() }
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 52)
                     }
-                    HStack {
-                        TextField("Custom address, e.g. 192.168.1.20", text: $customHost)
-                            .onChange(of: customHost) { _, _ in hostError = nil }
-                            .keyboardType(.numbersAndPunctuation)
+                    if let hostError {
+                        Text(hostError).font(.fetherCaption).foregroundStyle(Theme.scarlet)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else if !HostPreset.all.contains(where: { $0.host == model.host }) {
+                        Text("Using \(model.host)").font(.fetherCaption).foregroundStyle(Theme.porcelainDim)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+
+                VStack(spacing: 8) {
+                    SectionLabel("Driver name")
+                    Plate {
+                        TextField("", text: $model.driverName, prompt: Text("iPhone").foregroundStyle(Theme.porcelainDim))
+                            .focused($focus, equals: .name)
+                            .onChange(of: model.driverName) { _, name in
+                                if name.count > 24 { model.driverName = String(name.prefix(24)) }
+                            }
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                            .font(.fetherMono(.body, size: 16))
-                            .onSubmit(applyCustom)
-                        Button("Use", action: applyCustom)
-                            .font(.fetherAction)
-                            .disabled(customHost.trimmingCharacters(in: .whitespaces).isEmpty)
-                        if !HostPreset.all.contains(where: { $0.host == model.host }) { SelectedMark() }
+                            .submitLabel(.done)
+                            .font(.fetherBody)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 52)
                     }
-                    .frame(minHeight: 44)
-                    if let error = hostError {
-                        Text(error).font(.fetherCaption).foregroundStyle(Theme.scarletText)
-                    }
-                    TextField("Driver name", text: $model.driverName)
-                        .onChange(of: model.driverName) { _, name in
-                            if name.count > 24 { model.driverName = String(name.prefix(24)) }
-                        }
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .frame(minHeight: 44)
-                } header: {
-                    SheetHeader("Connection")
-                } footer: {
-                    SheetFooter("For WPILib simulation on a Mac, enter the Mac's LAN IP. The robot sees this phone as Fether-\(model.driverName).")
+                    note("The robot sees this phone as Fether-\(model.driverName). For WPILib simulation on a Mac, use the Mac's LAN address.")
                 }
 
-                Section {
-                    ForEach(model.layoutDoc.layouts) { layout in
-                        NavigationLink {
-                            LayoutEditor(layout: layout)
-                        } label: {
-                            HStack {
-                                Text(layout.name)
-                                Spacer()
-                                Text("\(layout.buttons.count) buttons")
-                                    .font(.fetherCaption)
-                                    .foregroundStyle(Theme.porcelainDim)
-                                if layout.id == model.layoutDoc.selectedID { SelectedMark() }
-                            }
-                            .frame(minHeight: 44)
+                VStack(spacing: 8) {
+                    SectionLabel("Driving")
+                    Plate {
+                        ReadoutRow(label: "Stick dead zone") {
+                            InkStepper(value: $model.deadZone)
                         }
-                        .swipeActions(edge: .leading) {
-                            Button("Use") { model.selectLayout(layout.id) }.tint(Theme.enamelHigh)
-                        }
+                        Rule()
+                        InkToggle(title: "Control haptics", isOn: $model.hapticsOn)
                     }
-                    .onDelete(perform: model.deleteLayouts)
-                    Button("New layout", systemImage: "plus", action: model.addLayout)
-                        .font(.fetherAction)
-                        .frame(minHeight: 44)
-                } header: {
-                    SheetHeader("Layout")
+                    note("Enable and disable always buzz, whatever this is set to.")
                 }
 
-                Section {
-                    if model.gamepads.controllers.isEmpty {
-                        Text("No controller connected")
-                            .foregroundStyle(Theme.porcelainDim)
-                            .frame(minHeight: 44)
+                VStack(spacing: 8) {
+                    SectionLabel("Gestures")
+                    Button(tutorialQueued ? "Tutorial plays in landscape" : "Replay gesture tutorial") {
+                        model.coachSeen = false
+                        tutorialQueued = true
                     }
-                    ForEach(model.gamepads.controllers) { pad in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(pad.name)
-                                Text(pad.category).font(.fetherCaption).foregroundStyle(Theme.porcelainDim)
-                            }
-                            Spacer()
-                            if !pad.supported {
-                                Text("Unsupported").font(.fetherCaption).foregroundStyle(Theme.amber)
-                            } else if pad.id == model.gamepads.active?.id {
-                                Text("Active").font(.fetherCaption).foregroundStyle(Theme.green)
-                            }
-                        }
-                        .frame(minHeight: 44)
+                    .buttonStyle(InkButtonStyle(height: 48))
+                    .frame(maxWidth: .infinity)
+                    note("Landscape: three fingers swipe up to enable. Touch with three fingers to disable.")
+                }
+
+                VStack(spacing: 8) {
+                    SectionLabel("About")
+                    Plate {
+                        ReadoutRow(label: "App") { value(appVersion) }
+                        Rule()
+                        ReadoutRow(label: "Protocol") { value("NT4 · /Fether") }
+                        Rule()
+                        ReadoutRow(label: "Port") { value("5810") }
                     }
-                    Toggle("Prefer touch controls", isOn: $model.preferTouch)
-                        .frame(minHeight: 44)
-                } header: {
-                    SheetHeader("Controllers")
-                } footer: {
-                    SheetFooter("USB-C, Lightning with Apple's camera adapter, or Bluetooth. Xbox, DualSense, DualShock 4, Switch Pro and MFi controllers work; generic USB gamepads iOS doesn't recognize don't. The controller you touched last drives. Buttons 1–10 follow WPILib XboxController numbering; 11 and 12 are the triggers.")
                 }
             }
-            .fetherList()
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
-            .onAppear {
-                if !HostPreset.all.contains(where: { $0.host == model.host }) { customHost = model.host }
-            }
+            .padding(20)
         }
+        .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
         .tint(Theme.accent)
+    }
+
+    private func presetRow(_ preset: HostPreset) -> some View {
+        Button {
+            model.host = preset.host
+            hostError = nil
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(preset.name).font(.fetherBody).foregroundStyle(Theme.porcelain)
+                    Text(preset.host).font(.fetherCaption).foregroundStyle(Theme.porcelainDim)
+                }
+                Spacer()
+                if model.host == preset.host { SelectedMark() }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 56)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(model.host == preset.host ? .isSelected : [])
+    }
+
+    private func value(_ text: String) -> some View {
+        Text(text).font(.fetherMono(.body, size: 15)).foregroundStyle(Theme.porcelain)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.fether(.footnote, size: 13))
+            .foregroundStyle(Theme.porcelainDim)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        let v = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let b = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(v) (\(b))"
     }
 
     /// Lenient: any hostname, `.local` name or IP with an optional port. Only obvious mistakes fail.
@@ -141,69 +162,51 @@ struct SettingsView: View {
         let h = customHost.trimmingCharacters(in: .whitespaces)
         guard !h.isEmpty else { return }
         hostError = Self.validate(h)
-        if hostError == nil { model.host = h }
+        if hostError == nil {
+            model.host = h
+            focus = nil
+        }
     }
 }
 
-struct LayoutEditor: View {
-    @Environment(AppModel.self) private var model
-    @State var layout: ControllerLayout
+/// − value + in ink, for the dead zone (0 to 0.30, steps of 0.02).
+private struct InkStepper: View {
+    @Binding var value: Double
 
     var body: some View {
-        List {
-            Section {
-                TextField("Name", text: $layout.name)
-                    .frame(minHeight: 44)
-                Stepper(value: $layout.columns, in: 1...6) {
-                    Text("Columns")
-                    Text("\(layout.columns)").font(.fetherMono(.body, size: 16)).foregroundStyle(Theme.porcelainDim)
-                }
-                .frame(minHeight: 44)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Stick dead zone")
-                        Spacer()
-                        Text("\(Int(layout.deadZone * 100))%")
-                            .font(.fetherMono(.body, size: 16))
-                            .foregroundStyle(Theme.porcelainDim)
-                    }
-                    Slider(value: $layout.deadZone, in: 0...0.5, step: 0.01)
-                }
-                .padding(.vertical, 4)
-                Button("Use") { model.selectLayout(layout.id) }
-                    .font(.fetherAction)
-                    .frame(minHeight: 44)
-                    .disabled(model.layoutDoc.selectedID == layout.id)
-            }
-            Section {
-                ForEach($layout.buttons) { $spec in
-                    let number = (layout.buttons.firstIndex(of: spec) ?? 0) + 1
-                    HStack {
-                        Text("\(number)")
-                            .font(.fetherMono(.body, size: 16))
-                            .foregroundStyle(Theme.porcelainDim)
-                            .frame(width: 28)
-                        TextField("Label", text: $spec.label)
-                    }
-                    .frame(minHeight: 44)
-                }
-                .onDelete { layout.buttons.remove(atOffsets: $0) }
-                .onMove { layout.buttons.move(fromOffsets: $0, toOffset: $1) }
-                Button("Add button", systemImage: "plus") {
-                    layout.buttons.append(ButtonSpec(label: "\(layout.buttons.count + 1)"))
-                }
-                .font(.fetherAction)
-                .frame(minHeight: 44)
-                .disabled(layout.buttons.count >= InputSnapshot.maxButtons)
-            } header: {
-                SheetHeader("Buttons \(layout.buttons.count) of \(InputSnapshot.maxButtons)")
-            } footer: {
-                SheetFooter("Order sets the robot button number: the first button is getRawButton(1).")
-            }
+        HStack(spacing: 0) {
+            step("minus", -0.02).accessibilityLabel("Decrease")
+            Text(String(format: "%.2f", value))
+                .font(.fetherMono(.body, size: 15, weight: .medium).monospacedDigit())
+                .foregroundStyle(Theme.porcelain)
+                .frame(width: 56)
+            step("plus", 0.02).accessibilityLabel("Increase")
         }
-        .fetherList()
-        .navigationTitle(layout.name)
-        .toolbar { EditButton() }
-        .onChange(of: layout) { _, new in model.updateLayout(new) }
+        .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.outline, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityValue(String(format: "%.2f", value))
+    }
+
+    private func step(_ symbol: String, _ delta: Double) -> some View {
+        Button {
+            value = min(max(((value + delta) * 50).rounded() / 50, 0), 0.30)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Theme.porcelain)
+                .frame(width: 40, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The selected marker: ink, not blue.
+struct SelectedMark: View {
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: 14, weight: .bold))
+            .foregroundStyle(Theme.accent)
+            .accessibilityLabel("Selected")
     }
 }
