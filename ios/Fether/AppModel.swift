@@ -9,8 +9,48 @@ struct HostPreset: Identifiable, Hashable {
 
     static let all: [HostPreset] = [
         HostPreset(name: "Systemcore AP", host: "172.30.0.1"),
-        HostPreset(name: "This device (iOS Simulator + WPILib sim)", host: "localhost"),
+        HostPreset(name: "This device (Simulator + WPILib sim)", host: "localhost"),
     ]
+}
+
+/// The safety state the whole UI is tinted by.
+enum Glow: Equatable {
+    /// No link to the robot.
+    case offline, connecting
+    /// Linked; robot not enabled.
+    case disabled
+    /// Enable requested; the robot has not confirmed it yet.
+    case pending
+    /// Robot reports it is running the requested mode.
+    case enabled
+
+    var color: Color {
+        switch self {
+        case .offline, .connecting: return Theme.blue
+        case .disabled: return Theme.scarlet
+        case .pending: return Theme.amber
+        case .enabled: return Theme.green
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .offline: return "Offline"
+        case .connecting: return "Connecting"
+        case .disabled: return "Disabled"
+        case .pending: return "Enabling"
+        case .enabled: return "Enabled"
+        }
+    }
+
+    var mark: StationState {
+        switch self {
+        case .offline: return .fault
+        case .connecting, .pending: return .waiting
+        case .disabled: return .idle
+        case .enabled: return .holds
+        }
+    }
 }
 
 @MainActor
@@ -47,6 +87,7 @@ final class AppModel {
             guard mode != oldValue else { return }
             if enabled {
                 enabled = false
+                disableHaptic()
                 logApp(.info, "Disabled: mode changed to \(mode.title)")
             }
             pushControl()
@@ -56,19 +97,43 @@ final class AppModel {
     private(set) var enabled = false
     /// What the robot library reports it is honoring; nil until it reports (or if it has no Fether support).
     private(set) var robotState: RobotState?
+    /// Robot battery in volts; nil until a robot library that publishes it reports.
+    private(set) var robotBattery: Double?
     /// When the current connection became usable; drives the "robot not reporting" hint.
     private(set) var connectedSince: Date?
+    /// True once the driver has enabled in this app session; hides the gesture caption.
+    private(set) var enabledThisSession = false
 
     var canEnable: Bool { connection.isConnected }
+
+    var glow: Glow {
+        if let preview = DebugPreview.glow { return preview }
+        switch connection {
+        case .disconnected: return .offline
+        case .connecting: return .connecting
+        case .connected:
+            guard enabled else { return .disabled }
+            let honoring: Bool
+            switch robotState {
+            case .teleop: honoring = mode == .teleop
+            case .auto: honoring = mode == .auto
+            default: honoring = false
+            }
+            return honoring ? .enabled : .pending
+        }
+    }
 
     func setEnabled(_ on: Bool) {
         if on {
             guard canEnable, !enabled else { return }
             enabled = true
+            enabledThisSession = true
+            enableHaptic()
             logApp(.info, "Enable requested (\(mode.title))")
         } else {
             guard enabled else { return }
             enabled = false
+            disableHaptic()
             logApp(.info, "Disable requested")
         }
         pushControl()
@@ -78,6 +143,59 @@ final class AppModel {
         session?.control.set(ControlState(mode: mode, enabled: enabled))
     }
 
+    // MARK: Enable gesture
+
+    /// 0...1 while a three-finger enable swipe is in progress, else nil.
+    private(set) var enableProgress: Double?
+    @ObservationIgnored private var lastTick = 0
+
+    /// Three fingers landed. Disabling happens on contact, before anything else.
+    func threeFingerDown() {
+        suppressTouch = true
+        if enabled {
+            setEnabled(false)
+            logApp(.info, "Disabled by three-finger touch")
+        } else if canEnable {
+            enableProgress = 0
+            lastTick = 0
+        } else {
+            refusal.notificationOccurred(.warning)
+        }
+    }
+
+    func threeFingerMoved(progress: Double) {
+        guard enableProgress != nil else { return }
+        let p = min(max(progress, 0), 1)
+        enableProgress = p
+        let tick = Int(p * 8)
+        if tick > lastTick, hapticsOn { selection.selectionChanged() }
+        lastTick = max(lastTick, tick)
+        if p >= 1 {
+            enableProgress = nil
+            setEnabled(true)
+        }
+    }
+
+    /// All three fingers lifted.
+    func threeFingerEnded() {
+        enableProgress = nil
+        suppressTouch = false
+        resetTouch()
+    }
+
+    // MARK: Settings
+
+    var deadZone: Double {
+        didSet { UserDefaults.standard.set(deadZone, forKey: Keys.deadZone); pushInput() }
+    }
+    /// Control-press haptics. Enable and disable always buzz.
+    var hapticsOn: Bool {
+        didSet { UserDefaults.standard.set(hapticsOn, forKey: Keys.haptics) }
+    }
+    var coachSeen: Bool {
+        didSet { UserDefaults.standard.set(coachSeen, forKey: Keys.coachSeen) }
+    }
+
     // MARK: Log
 
     private(set) var log = LogBook()
@@ -85,55 +203,69 @@ final class AppModel {
     func logApp(_ level: LogLevel, _ text: String) { log.appendApp(level, text) }
     func clearLog() { log.clear() }
 
-    // MARK: Layouts
-
-    private(set) var layoutDoc: LayoutStore.Document
-    private let store = LayoutStore(directory: LayoutStore.defaultDirectory())
-
-    var layout: ControllerLayout {
-        layoutDoc.layouts.first { $0.id == layoutDoc.selectedID } ?? layoutDoc.layouts[0]
-    }
-
     // MARK: Input
 
     let gamepads = GamepadManager()
-    /// Keep the touch controls even when a controller is connected.
-    var preferTouch: Bool {
+
+    /// A connected controller always drives; touch comes back when it disconnects.
+    var usingGamepad: Bool { gamepads.active != nil }
+
+    /// The touch pad is on screen (landscape). Off in portrait, where touch sends neutral.
+    var touchVisible = false {
         didSet {
-            UserDefaults.standard.set(preferTouch, forKey: Keys.preferTouch)
+            guard touchVisible != oldValue else { return }
+            resetTouch()
             pushInput()
         }
     }
 
-    var usingGamepad: Bool { gamepads.active != nil && !preferTouch }
-
-    /// Unit-circle stick positions, up positive, before dead zone.
-    var leftStick: CGPoint = .zero { didSet { pushInput() } }
-    var rightStick: CGPoint = .zero { didSet { pushInput() } }
-    private(set) var pressedButtons: Set<Int> = []
-    /// Touch D-pad directions currently held: "up", "right", "down", "left".
-    private(set) var dpadHeld: Set<String> = []
+    /// Touch pad state, as drawn and sent.
+    private(set) var touch = PadState()
+    /// Ignore touch input while a three-finger gesture is on the glass.
+    @ObservationIgnored private var suppressTouch = false
 
     private var session: DriveSession?
     private var isActive = false
     /// Identifies the input device last used, to re-arm the zero latch when it changes.
     @ObservationIgnored private var lastDevice: String?
-    private let haptics = UIImpactFeedbackGenerator(style: .light)
+    @ObservationIgnored private let tap = UIImpactFeedbackGenerator(style: .light)
+    @ObservationIgnored private let soft = UIImpactFeedbackGenerator(style: .soft)
+    @ObservationIgnored private let rigid = UIImpactFeedbackGenerator(style: .rigid)
+    @ObservationIgnored private let heavy = UIImpactFeedbackGenerator(style: .heavy)
+    @ObservationIgnored private let selection = UISelectionFeedbackGenerator()
+    @ObservationIgnored private let refusal = UINotificationFeedbackGenerator()
 
     private enum Keys {
         static let host = "host"
         static let driverName = "driverName"
-        static let preferTouch = "preferTouch"
+        static let deadZone = "deadZone"
+        static let haptics = "haptics"
+        static let coachSeen = "coachSeen"
     }
 
     init() {
         let defaults = UserDefaults.standard
         host = defaults.string(forKey: Keys.host) ?? HostPreset.all[0].host
         driverName = defaults.string(forKey: Keys.driverName) ?? "iPhone"
-        preferTouch = defaults.bool(forKey: Keys.preferTouch)
-        layoutDoc = store.load()
+        deadZone = defaults.object(forKey: Keys.deadZone) as? Double ?? 0.08
+        hapticsOn = defaults.object(forKey: Keys.haptics) as? Bool ?? true
+        coachSeen = defaults.bool(forKey: Keys.coachSeen)
         gamepads.onInput = { [weak self] in self?.pushInput() }
     }
+
+    // MARK: Haptics
+
+    /// Rising double tap: soft, then rigid.
+    private func enableHaptic() {
+        soft.impactOccurred(intensity: 0.6)
+        Task { @MainActor [rigid] in
+            try? await Task.sleep(for: .milliseconds(110))
+            rigid.impactOccurred(intensity: 1)
+        }
+    }
+
+    /// One heavy thud.
+    private func disableHaptic() { heavy.impactOccurred(intensity: 1) }
 
     // MARK: Lifecycle
 
@@ -146,7 +278,7 @@ final class AppModel {
         connectingSince = Date()
         session?.start()
         pushInput()
-        haptics.prepare()
+        for g in [tap, soft, rigid, heavy] { g.prepare() }
     }
 
     func deactivate() {
@@ -154,6 +286,7 @@ final class AppModel {
         isActive = false
         resetTouch()
         enabled = false // the session also forces this on the wire; keep the UI in step
+        enableProgress = nil
         logApp(.info, "App left the foreground: disabled")
         UIApplication.shared.isIdleTimerDisabled = false
         guard let session else { return }
@@ -183,8 +316,9 @@ final class AppModel {
         session = nil
         old?.suspend()
         connection = .disconnected
-        enabled = false
+        if enabled { enabled = false; disableHaptic() }
         robotState = nil
+        robotBattery = nil
         if isActive {
             session = makeSession()
             connectingSince = Date()
@@ -214,7 +348,9 @@ final class AppModel {
         if !state.isConnected && wasConnected {
             connectedSince = nil
             robotState = nil
-            if enabled { enabled = false }
+            robotBattery = nil
+            enableProgress = nil
+            if enabled { enabled = false; disableHaptic() }
             logApp(.warn, "Disconnected: disabled")
         }
         UIApplication.shared.isIdleTimerDisabled = isActive && state.isConnected
@@ -222,34 +358,39 @@ final class AppModel {
 
     // MARK: Touch input
 
-    func setButton(_ index: Int, pressed: Bool) {
-        let changed = pressed ? pressedButtons.insert(index).inserted : pressedButtons.remove(index) != nil
-        guard changed else { return }
-        if pressed { haptics.impactOccurred() }
+    func setButton(_ button: PadButton, pressed: Bool) {
+        guard !suppressTouch || !pressed, touch.buttons[button.rawValue] != pressed else { return }
+        touch.buttons[button.rawValue] = pressed
+        if pressed, hapticsOn { tap.impactOccurred() }
         pushInput()
     }
 
-    func stickEngaged() { haptics.impactOccurred(intensity: 0.6) }
-
-    func setDPad(_ direction: String, pressed: Bool) {
-        let changed = pressed ? dpadHeld.insert(direction).inserted : dpadHeld.remove(direction) != nil
+    func setDPad(_ direction: DPadDirection, pressed: Bool) {
+        guard !suppressTouch || !pressed else { return }
+        let changed = pressed ? touch.dpad.insert(direction).inserted : touch.dpad.remove(direction) != nil
         guard changed else { return }
-        if pressed { haptics.impactOccurred() }
+        if pressed, hapticsOn { tap.impactOccurred() }
         pushInput()
     }
+
+    /// Unit-circle stick position, up positive. `left` picks the stick.
+    func setStick(left: Bool, _ value: CGPoint) {
+        let v = suppressTouch ? .zero : value
+        if left { guard touch.left != v else { return }; touch.left = v }
+        else { guard touch.right != v else { return }; touch.right = v }
+        pushInput()
+    }
+
+    func stickEngaged() { if hapticsOn { tap.impactOccurred(intensity: 0.6) } }
 
     private func resetTouch() {
-        pressedButtons = []
-        dpadHeld = []
-        leftStick = .zero
-        rightStick = .zero
+        touch = PadState()
     }
 
     /// Writes the current input to the publish loop. Called on every change.
     func pushInput() {
         guard let session else { return }
-        let dz = layout.deadZone
-        let gamepadSnapshot = usingGamepad ? gamepads.snapshot(deadZone: dz) : nil
+        let gamepadSnapshot = usingGamepad ? gamepads.snapshot(deadZone: deadZone) : nil
         let device = gamepadSnapshot != nil ? "gamepad:\(String(describing: gamepads.active?.id))" : "touch"
         if device != lastDevice {
             lastDevice = device
@@ -259,54 +400,19 @@ final class AppModel {
             session.input.set(gamepadSnapshot)
             return
         }
-        let l = StickMath.applyDeadZone(x: leftStick.x, y: leftStick.y, deadZone: dz)
-        let r = StickMath.applyDeadZone(x: rightStick.x, y: rightStick.y, deadZone: dz)
+        guard touchVisible, !suppressTouch else {
+            session.input.set(.zero(buttonCount: PadButton.count, source: .touch))
+            return
+        }
+        let l = StickMath.applyDeadZone(x: touch.left.x, y: touch.left.y, deadZone: deadZone)
+        let r = StickMath.applyDeadZone(x: touch.right.x, y: touch.right.y, deadZone: deadZone)
         let lw = StickMath.toWPILib(x: l.x, up: l.y)
         let rw = StickMath.toWPILib(x: r.x, up: r.y)
-        let buttons = layout.buttons.indices.map { pressedButtons.contains($0) }
-        let pov = InputSnapshot.povAngle(up: dpadHeld.contains("up"), right: dpadHeld.contains("right"),
-                                         down: dpadHeld.contains("down"), left: dpadHeld.contains("left"))
-        session.input.set(InputSnapshot(axes: [lw.x, lw.y, rw.x, rw.y], buttons: buttons, pov: pov, source: .touch))
-    }
-
-    // MARK: Layout editing
-
-    func selectLayout(_ id: UUID) {
-        layoutDoc.selectedID = id
-        pressedButtons = []
-        dpadHeld = []
-        saveLayouts()
-    }
-
-    func updateLayout(_ layout: ControllerLayout) {
-        var l = layout
-        l.sanitize()
-        guard let i = layoutDoc.layouts.firstIndex(where: { $0.id == l.id }) else { return }
-        layoutDoc.layouts[i] = l
-        pressedButtons = pressedButtons.filter { $0 < l.buttons.count }
-        saveLayouts()
-    }
-
-    func addLayout() {
-        let new = ControllerLayout(name: "Layout \(layoutDoc.layouts.count + 1)", columns: 4,
-                                   buttons: (1...4).map { ButtonSpec(label: "\($0)") }, deadZone: 0.08)
-        layoutDoc.layouts.append(new)
-        layoutDoc.selectedID = new.id
-        saveLayouts()
-    }
-
-    func deleteLayouts(at offsets: IndexSet) {
-        guard layoutDoc.layouts.count - offsets.count >= 1 else { return }
-        layoutDoc.layouts.remove(atOffsets: offsets)
-        if !layoutDoc.layouts.contains(where: { $0.id == layoutDoc.selectedID }) {
-            layoutDoc.selectedID = layoutDoc.layouts.first?.id
-        }
-        saveLayouts()
-    }
-
-    private func saveLayouts() {
-        try? store.save(layoutDoc)
-        pushInput()
+        let d = touch.dpad
+        let pov = InputSnapshot.povAngle(up: d.contains(.up), right: d.contains(.right),
+                                         down: d.contains(.down), left: d.contains(.left))
+        session.input.set(InputSnapshot(axes: [lw.x, lw.y, rw.x, rw.y], buttons: touch.buttons, pov: pov,
+                                        source: .touch))
     }
 }
 
