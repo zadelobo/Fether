@@ -19,7 +19,7 @@ import org.wpilib.networktables.StringPublisher;
  *
  * <p>The target Systemcore setup cannot be enabled by a real Driver Station, so WPILib's own
  * enabled state and {@code teleopPeriodic}/{@code autonomousPeriodic} never run here. Instead the
- * phone's own enable/mode/e-stop drive everything from {@link #robotPeriodic()}.
+ * phone's own enable/mode drive everything from {@link #robotPeriodic()}.
  */
 public class Robot extends TimedRobot {
   private final CommandFetherController phone = new CommandFetherController();
@@ -87,7 +87,7 @@ public class Robot extends TimedRobot {
       double scale = phone.getRawButton(1) ? 0.5 : 1.0;
       drive.arcadeDrive(-phone.getLeftY() * scale, -phone.getRightX() * scale);
     } else if (!phone.isEnabled()) {
-      // Disabled or e-stopped: stop immediately, same as disabledInit used to.
+      // Disabled: stop immediately, same as disabledInit used to.
       drive.stopMotor();
     }
     // Autonomous mode drives (and stops) itself via autoDriveForward, scheduled above.

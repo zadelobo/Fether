@@ -6,8 +6,8 @@ import FetherCore
 //
 //   fether-cli [--host 127.0.0.1] [--name cli] [--seconds 5] [--pattern sweep|hold|zero]
 //                  [--drop-after S]   (exit abruptly after S seconds, no zero frame)
-//                  [--mode teleop|auto] [--enable] [--estop-after S]
-//   --enable turns the robot on 0.3 s after each connect; --estop-after sends an e-stop S seconds in.
+//                  [--mode teleop|auto] [--enable]
+//   --enable turns the robot on 0.3 s after each connect.
 //   Robot state and log lines are printed as they arrive.
 
 var host = "127.0.0.1"
@@ -17,7 +17,6 @@ var pattern = "sweep"
 var dropAfter: Double?
 var mode = DriveMode.teleop
 var enable = false
-var estopAfter: Double?
 
 var args = CommandLine.arguments.dropFirst().makeIterator()
 while let a = args.next() {
@@ -29,9 +28,8 @@ while let a = args.next() {
     case "--drop-after": dropAfter = Double(args.next() ?? "")
     case "--mode": mode = DriveMode(rawValue: args.next() ?? "") ?? mode
     case "--enable": enable = true
-    case "--estop-after": estopAfter = Double(args.next() ?? "")
     case "-h", "--help":
-        print("usage: fether-cli [--host H] [--name N] [--seconds S] [--pattern sweep|hold|zero] [--drop-after S] [--mode teleop|auto] [--enable] [--estop-after S]")
+        print("usage: fether-cli [--host H] [--name N] [--seconds S] [--pattern sweep|hold|zero] [--drop-after S] [--mode teleop|auto] [--enable]")
         exit(0)
     default:
         FileHandle.standardError.write(Data("unknown argument \(a)\n".utf8)); exit(2)
@@ -49,7 +47,7 @@ session.onStateChange = { state in
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
             var c = session.control.current
             c.enabled = true
-            session.control.set(c) // keeps an e-stop latched (normalize forces enabled off)
+            session.control.set(c)
         }
     }
     wasConnected = state.isConnected
@@ -88,12 +86,6 @@ inputTimer.setEventHandler {
 inputTimer.resume()
 session.start()
 
-if let estopAfter {
-    DispatchQueue.global().asyncAfter(deadline: .now() + estopAfter) {
-        print("[cli] e-stop")
-        session.control.set(ControlState(mode: mode, enabled: false, estop: true))
-    }
-}
 if let dropAfter {
     DispatchQueue.global().asyncAfter(deadline: .now() + dropAfter) {
         print("[cli] dropping without zero frame"); exit(3)

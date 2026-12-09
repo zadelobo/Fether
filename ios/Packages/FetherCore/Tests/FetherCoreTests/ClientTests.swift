@@ -93,7 +93,7 @@ final class ClientTests: XCTestCase {
         let names = pubs.filter { $0["method"] as? String == "publish" }
             .compactMap { ($0["params"] as? [String: Any])?["name"] as? String }
         XCTAssertEqual(names, ["/Fether/axes", "/Fether/buttons", "/Fether/heartbeat", "/Fether/source",
-                               "/Fether/mode", "/Fether/enabled", "/Fether/estop"])
+                               "/Fether/mode", "/Fether/enabled", "/Fether/pov"])
         let subs = pubs.filter { $0["method"] as? String == "subscribe" }
         XCTAssertEqual(subs.count, 1)
         XCTAssertEqual(t.binaries.first.flatMap { try? NT4Wire.decodeBinaryFrame($0) }?.first?.id, -1,
@@ -152,7 +152,7 @@ final class ClientTests: XCTestCase {
         s.suspend()
     }
 
-    // Publisher ids: 5 mode, 6 enabled, 7 estop.
+    // Publisher ids: 5 mode, 6 enabled.
     func testPublishesControlStateAndForcesDisabledOnReconnect() throws {
         let f = Factory()
         let s = makeSession(f)
@@ -165,10 +165,6 @@ final class ClientTests: XCTestCase {
 
         s.control.set(ControlState(mode: .auto, enabled: true))
         waitUntil { f.last!.valueMessages.contains { $0.id == 6 && $0.value == .bool(true) } }
-
-        s.control.set(ControlState(mode: .auto, enabled: true, estop: true))
-        waitUntil { f.last!.valueMessages.contains { $0.id == 7 && $0.value == .bool(true) } }
-        XCTAssertEqual(f.last!.valueMessages.last { $0.id == 6 }?.value, .bool(false), "estop forces disabled")
 
         s.control.set(ControlState(mode: .auto, enabled: true))
         let first = f.last!
@@ -185,18 +181,20 @@ final class ClientTests: XCTestCase {
         XCTAssertFalse(s.control.current.enabled)
     }
 
-    func testReceivesRobotStateAndLog() throws {
+    func testReceivesRobotStateLogAndBattery() throws {
         let f = Factory()
         let s = makeSession(f)
         let box = Box()
         s.onRobotState = { box.state = $0 }
         s.onRobotLog = { box.lines += $0 }
+        s.onRobotBattery = { box.battery = $0 }
         s.start()
         waitUntil { (f.last?.valueMessages.count ?? 0) > 2 }
         let t = f.last!
         t.onEvent?(.text(NT4Wire.textFrame([
             ["method": "announce", "params": ["name": "/Fether/robot/state", "id": 41, "type": "string"]],
             ["method": "announce", "params": ["name": "/Fether/robot/log", "id": 42, "type": "string[]"]],
+            ["method": "announce", "params": ["name": "/Fether/robot/battery", "id": 43, "type": "double"]],
         ])))
         var w = MessagePackWriter()
         func frame(_ id: Int64, _ type: UInt64, _ body: (inout MessagePackWriter) -> Void) {
@@ -204,8 +202,9 @@ final class ClientTests: XCTestCase {
         }
         frame(41, 4) { $0.write("teleop") }
         frame(42, 20) { $0.writeArrayHeader(2); $0.write("1\tinfo\tphone connected"); $0.write("2\twarn\tphone lost") }
+        frame(43, 1) { $0.write(12.34) }
         t.onEvent?(.binary(w.bytes))
-        waitUntil { box.state == .teleop && box.lines.count == 2 }
+        waitUntil { box.state == .teleop && box.lines.count == 2 && box.battery == 12.34 }
         XCTAssertEqual(box.lines[1], RobotLogLine(seq: 2, level: .warn, text: "phone lost"))
         s.suspend()
     }
@@ -240,6 +239,8 @@ final class Box: @unchecked Sendable {
     private let lock = NSLock()
     private var _state: RobotState?
     private var _lines: [RobotLogLine] = []
+    private var _battery: Double?
+    var battery: Double? { get { lock.lock(); defer { lock.unlock() }; return _battery } set { lock.lock(); _battery = newValue; lock.unlock() } }
     var state: RobotState? { get { lock.lock(); defer { lock.unlock() }; return _state } set { lock.lock(); _state = newValue; lock.unlock() } }
     var lines: [RobotLogLine] { get { lock.lock(); defer { lock.unlock() }; return _lines } set { lock.lock(); _lines = newValue; lock.unlock() } }
 }

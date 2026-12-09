@@ -8,11 +8,11 @@ ios
 
 ## Users
 
-FRC team drivers and pit crew (students) holding an iPhone in landscape: practice driving, pit testing, and outreach demos. Often under bright gym lights or outdoors, in noisy environments, with time pressure and quick one-handed grabs. Confirmed. Outreach visitors picking it up cold were not selected as a target audience.
+FRC team drivers and pit crew (students) holding an iPhone (sideways to drive, upright for the control panel): practice driving, pit testing, and outreach demos. Often under bright gym lights or outdoors, in noisy environments, with time pressure and quick one-handed grabs. Confirmed. Outreach visitors picking it up cold were not selected as a target audience.
 
 ## Product Purpose
 
-Fether drives an FRC Systemcore robot from an iPhone: on-screen sticks and buttons, or a USB/Bluetooth game controller. The phone publishes driver input, a Teleop/Auto mode, and Enable/E-Stop requests to robot code over NetworkTables 4, and shows robot state and log lines. Success: a driver connects, enables, and drives with confidence, and can stop instantly.
+Fether drives an FRC Systemcore robot from an iPhone: on-screen sticks and buttons, or a USB/Bluetooth game controller. The phone publishes driver input, a Teleop/Auto mode, and Enable requests to robot code over NetworkTables 4, and shows robot state and log lines. Success: a driver connects, enables, and drives with confidence, and can disable instantly.
 
 ## Positioning
 
@@ -20,12 +20,12 @@ A tether to the robot that weighs almost nothing: no Driver Station laptop, just
 
 ## Operating Context
 
-Landscape only, iPhone only, iOS 17+. Local network to the robot (NT4 over WebSocket, port 5810). Intended for practice, outreach and pit testing. Not competition (FMS supports only the official Driver Station). The phone does not enable WPILib itself; robot-side `FetherController` gates input on the phone's Enable and mode.
+iPhone only, iOS 17+. Landscape is the controller; portrait is the control panel. Local network to the robot (NT4 over WebSocket, port 5810). Intended for practice, outreach and pit testing. Not competition (FMS supports only the official Driver Station). The phone does not enable WPILib itself; robot-side `FetherController` gates input on the phone's Enable and mode.
 
 ## Capabilities and Constraints
 
-- Screens: main drive screen (top bar with connection status, control bar with mode picker, Enable/Disable, E-Stop, robot state chip, Log), floating touch sticks, button grid, gamepad panel, Settings sheet, Log sheet.
-- Safety-critical affordances (E-STOP, Enable, connection state) must never be ambiguous or decoratively obscured.
+- Screens: landscape controller (fixed gamepad, status corners, edge glow for safety state, three-finger enable/disable gestures, first-run gesture tutorial); portrait panel with Drive, Log and Settings tabs. A game controller is mirrored live on both.
+- Safety-critical affordances (Enable/Disable, connection state) must never be ambiguous or decoratively obscured.
 - No existing logo, app icon, or Assets.xcassets; no launch screen beyond the empty default.
 - Naming: the product name is **Fether** (not "Feather"). The codebase was renamed from PhoneDrive to Fether everywhere, including the `/Fether/...` NT topics, the `FetherController` robot libraries, and the CLI. Robots running an older library must be updated.
 

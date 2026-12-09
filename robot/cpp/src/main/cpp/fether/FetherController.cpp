@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "wpi/nt/ntcore_cpp.hpp"
+#include "wpi/system/RobotController.hpp"
 
 using namespace fether;
 
@@ -24,21 +25,23 @@ FetherController::FetherController(wpi::nt::NetworkTableInstance inst,
     : m_axes{inst.GetDoubleArrayTopic(Topic(prefix, "axes")).Subscribe({})},
       m_buttons{
           inst.GetBooleanArrayTopic(Topic(prefix, "buttons")).Subscribe({})},
+      m_pov{inst.GetIntegerTopic(Topic(prefix, "pov")).Subscribe(-1)},
       m_heartbeat{inst.GetIntegerTopic(Topic(prefix, "heartbeat"))
                       .Subscribe(0, {.periodic = 0.01, .keepDuplicates = true})},
       m_source{inst.GetStringTopic(Topic(prefix, "source")).Subscribe("")},
       m_mode{inst.GetStringTopic(Topic(prefix, "mode")).Subscribe("")},
       m_enabledSub{inst.GetBooleanTopic(Topic(prefix, "enabled")).Subscribe(false)},
-      m_estopSub{inst.GetBooleanTopic(Topic(prefix, "estop")).Subscribe(false)},
       m_statePub{inst.GetStringTopic(Topic(prefix, "robot/state")).Publish()},
       m_logPub{inst.GetStringArrayTopic(Topic(prefix, "robot/log")).Publish()},
+      m_batteryPub{inst.GetDoubleTopic(Topic(prefix, "robot/battery")).Publish()},
       m_timeoutMicros{timeoutMicros},
-      m_clock{std::move(clock)} {
+      m_clock{std::move(clock)},
+      m_voltage{[] { return wpi::RobotController::GetBatteryVoltage().value(); }} {
   // Published once at construction; EvaluateState() only republishes on change.
   m_statePub.Set("disabled");
 
   // Stamp each heartbeat with robot-side receive time on the listener thread,
-  // then re-evaluate enabled/mode/estop so a mid-cycle phone update (or a
+  // then re-evaluate enabled/mode so a mid-cycle phone update (or a
   // disconnect) is reflected promptly rather than waiting for the next poll.
   m_listener = wpi::nt::NetworkTableListener::CreateListener(
       m_heartbeat, wpi::nt::EventFlags::VALUE_ALL,
@@ -47,6 +50,12 @@ FetherController::FetherController(wpi::nt::NetworkTableInstance inst,
         m_lastBeatMicros.store(Now(), std::memory_order_release);
         EvaluateState();
       });
+}
+
+void FetherController::SetBatteryVoltageSource(VoltageSource source) {
+  std::lock_guard<std::mutex> lock(m_mutex);
+  m_voltage = std::move(source);
+  m_lastBatteryMicros = -1;
 }
 
 int64_t FetherController::Now() const {
@@ -81,23 +90,13 @@ void FetherController::EvaluateState() const {
   bool connected = IsConnectedRaw();
   std::string mode;
   bool enabledRaw = false;
-  bool estopRaw = false;
   if (connected) {
     mode = m_mode.Get();
     enabledRaw = m_enabledSub.Get();
-    estopRaw = m_estopSub.Get();
   }
 
   std::lock_guard<std::mutex> lock(m_mutex);
-  bool prevLatch = m_estopLatched;
-  if (connected && estopRaw) {
-    m_estopLatched = true;
-  } else if (connected && !estopRaw) {
-    m_estopLatched = false;
-  }
-  // else: stale/disconnected phone leaves the latch exactly where it was.
-
-  bool effectiveEnabled = connected && enabledRaw && !m_estopLatched;
+  bool effectiveEnabled = connected && enabledRaw;
   std::string effectiveMode =
       (connected && (mode == "teleop" || mode == "auto")) ? mode : std::string{};
 
@@ -105,10 +104,6 @@ void FetherController::EvaluateState() const {
     AppendLogLocked(connected ? "info" : "warn",
                      connected ? "phone connected" : "phone lost");
     m_wasConnected = connected;
-  }
-  if (m_estopLatched != prevLatch) {
-    AppendLogLocked(m_estopLatched ? "error" : "info",
-                     m_estopLatched ? "estop latched" : "estop cleared");
   }
   if (effectiveEnabled != m_wasEnabled) {
     AppendLogLocked("info", effectiveEnabled ? "enabled" : "disabled");
@@ -121,8 +116,7 @@ void FetherController::EvaluateState() const {
     m_lastMode = effectiveMode;
   }
 
-  std::string state = m_estopLatched ? "estop"
-                     : !effectiveEnabled ? "disabled"
+  std::string state = !effectiveEnabled ? "disabled"
                      : effectiveMode == "teleop" ? "teleop"
                      : effectiveMode == "auto" ? "auto"
                      : "disabled";
@@ -131,22 +125,24 @@ void FetherController::EvaluateState() const {
     m_lastState = state;
   }
 
+  // Battery, for the phone's status corner: only while a phone listens, at most twice a second.
+  if (connected && m_voltage) {
+    int64_t now = Now();
+    if (m_lastBatteryMicros < 0 || now - m_lastBatteryMicros >= kBatteryPeriodMicros) {
+      m_batteryPub.Set(std::round(m_voltage() * 100.0) / 100.0);
+      m_lastBatteryMicros = now;
+    }
+  }
+
   m_cachedConnected = connected;
   m_cachedEnabled = effectiveEnabled;
   m_cachedMode = effectiveMode;
-  m_cachedEstopped = m_estopLatched;
 }
 
 bool FetherController::IsEnabled() const {
   EvaluateState();
   std::lock_guard<std::mutex> lock(m_mutex);
   return m_cachedEnabled;
-}
-
-bool FetherController::IsEstopped() const {
-  EvaluateState();
-  std::lock_guard<std::mutex> lock(m_mutex);
-  return m_cachedEstopped;
 }
 
 bool FetherController::IsTeleop() const {
@@ -201,6 +197,23 @@ bool FetherController::GetRawButton(int button) const {
   auto buttons = m_buttons.Get();
   size_t index = static_cast<size_t>(button - 1);
   return index < buttons.size() && buttons[index] != 0;
+}
+
+int FetherController::GetPOV() const {
+  EvaluateState();
+  bool enabled;
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    enabled = m_cachedEnabled;
+  }
+  if (!enabled) {
+    return -1;
+  }
+  int64_t v = m_pov.Get();
+  if (v < 0 || v > 315 || v % 45 != 0) {
+    return -1;
+  }
+  return static_cast<int>(v);
 }
 
 int FetherController::GetButtonCount() const {

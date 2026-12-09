@@ -23,11 +23,11 @@ struct FakePhone {
   explicit FakePhone(wpi::nt::NetworkTableInstance inst)
       : axes{inst.GetDoubleArrayTopic("/Fether/axes").Publish()},
         buttons{inst.GetBooleanArrayTopic("/Fether/buttons").Publish()},
+        pov{inst.GetIntegerTopic("/Fether/pov").Publish()},
         heartbeat{inst.GetIntegerTopic("/Fether/heartbeat").Publish()},
         source{inst.GetStringTopic("/Fether/source").Publish()},
         mode{inst.GetStringTopic("/Fether/mode").Publish()},
-        enabled{inst.GetBooleanTopic("/Fether/enabled").Publish()},
-        estop{inst.GetBooleanTopic("/Fether/estop").Publish()} {}
+        enabled{inst.GetBooleanTopic("/Fether/enabled").Publish()} {}
 
   void Send(std::vector<double> a, std::vector<int> b) {
     axes.Set(a);
@@ -37,11 +37,11 @@ struct FakePhone {
 
   wpi::nt::DoubleArrayPublisher axes;
   wpi::nt::BooleanArrayPublisher buttons;
+  wpi::nt::IntegerPublisher pov;
   wpi::nt::IntegerPublisher heartbeat;
   wpi::nt::StringPublisher source;
   wpi::nt::StringPublisher mode;
   wpi::nt::BooleanPublisher enabled;
-  wpi::nt::BooleanPublisher estop;
   int64_t beat = 0;
 };
 
@@ -52,7 +52,10 @@ struct Fixture {
         controller{inst, "/Fether", FetherController::kDefaultTimeoutMicros,
                    [this] { return now.load(); }},
         state{inst.GetStringTopic("/Fether/robot/state").Subscribe("")},
-        log{inst.GetStringArrayTopic("/Fether/robot/log").Subscribe({})} {}
+        log{inst.GetStringArrayTopic("/Fether/robot/log").Subscribe({})} {
+    // Keep tests off the HAL; the battery test installs its own reading.
+    controller.SetBatteryVoltageSource([] { return 12.5; });
+  }
   ~Fixture() { wpi::nt::NetworkTableInstance::Destroy(inst); }
 
   // The clock is frozen while waiting, so a stamp from this send reads as 0 µs old.
@@ -195,6 +198,7 @@ TEST_CASE("Real clock: connected after a heartbeat, stale 250 ms later") {
   {
     FakePhone phone{inst};
     FetherController controller{inst};
+    controller.SetBatteryVoltageSource([] { return 12.5; });
     phone.enabled.Set(true);
     phone.Send({0.5, 0, 0, 0}, {1});
     bool connected = false;
@@ -211,53 +215,6 @@ TEST_CASE("Real clock: connected after a heartbeat, stale 250 ms later") {
     CHECK(controller.GetLeftX() == 0.0);
   }
   wpi::nt::NetworkTableInstance::Destroy(inst);
-}
-
-TEST_CASE("Estop latches on a fresh true and survives staleness; only a fresh false clears it") {
-  Fixture f;
-  f.phone.enabled.Set(true);
-  f.phone.mode.Set("teleop");
-  f.SendAndWait({0.5, 0, 0, 0}, {});
-  CHECK(f.controller.IsEnabled());
-  CHECK_FALSE(f.controller.IsEstopped());
-
-  f.phone.estop.Set(true);
-  f.SendAndWait({0.5, 0, 0, 0}, {});
-  CHECK(f.controller.IsEstopped());
-  CHECK_FALSE(f.controller.IsEnabled());
-  CHECK(f.controller.GetRawAxis(0) == 0.0);
-
-  // The phone goes stale while latched; the latch must survive.
-  f.now += 300'000;
-  CHECK_FALSE(f.controller.IsConnected());
-  CHECK(f.controller.IsEstopped());
-
-  // A fresh update that still reports estop=true keeps it latched.
-  f.phone.estop.Set(true);
-  f.SendAndWait({0.5, 0, 0, 0}, {});
-  CHECK(f.controller.IsEstopped());
-
-  // Only a fresh, connected false clears the latch.
-  f.phone.estop.Set(false);
-  f.SendAndWait({0.5, 0, 0, 0}, {});
-  CHECK_FALSE(f.controller.IsEstopped());
-  CHECK(f.controller.IsEnabled());
-  CHECK(f.controller.GetRawAxis(0) == 0.5);
-}
-
-TEST_CASE("Estop clears on disconnect is not enough; it needs a fresh connected false") {
-  Fixture f;
-  f.phone.enabled.Set(true);
-  f.phone.estop.Set(true);
-  f.SendAndWait({0, 0, 0, 0}, {});
-  CHECK(f.controller.IsEstopped());
-
-  // Reconnecting without changing estop keeps it latched.
-  f.now += 300'000;
-  CHECK_FALSE(f.controller.IsConnected());
-  f.SendAndWait({0, 0, 0, 0}, {});
-  CHECK(f.controller.IsConnected());
-  CHECK(f.controller.IsEstopped());
 }
 
 TEST_CASE("Mode selects IsTeleop/IsAutonomous, both gated on enabled") {
@@ -307,7 +264,7 @@ TEST_CASE("Log ring buffer formats entries, caps at 50, and keeps a rising seque
   CHECK(entries.back() == "62\tdebug\tfiller");
 }
 
-TEST_CASE("Robot state echoes disabled/teleop/auto/estop and publishes once at construction") {
+TEST_CASE("Robot state echoes disabled/teleop/auto and publishes once at construction") {
   Fixture f;
   CHECK(f.WaitState("disabled"));
 
@@ -323,14 +280,53 @@ TEST_CASE("Robot state echoes disabled/teleop/auto/estop and publishes once at c
   f.phone.enabled.Set(false);
   f.SendAndWait({0, 0, 0, 0}, {});
   CHECK(f.WaitState("disabled"));
+}
 
+TEST_CASE("POV reads through when enabled and rejects bad angles") {
+  Fixture f;
   f.phone.enabled.Set(true);
-  f.phone.estop.Set(true);
-  f.SendAndWait({0, 0, 0, 0}, {});
-  CHECK(f.WaitState("estop"));
+  f.phone.pov.Set(135);
+  f.SendAndWait({0, 0, 0, 0}, {0});
+  CHECK(f.controller.GetPOV() == 135);
+  f.phone.pov.Set(100);
+  f.SendAndWait({0, 0, 0, 0}, {0});
+  CHECK(f.controller.GetPOV() == -1);
+  f.phone.pov.Set(90);
+  f.phone.enabled.Set(false);
+  f.SendAndWait({0, 0, 0, 0}, {0});
+  CHECK(f.controller.GetPOV() == -1);
+}
 
-  // The latch keeps the echoed state "estop" even once the phone goes stale.
-  f.now += 300'000;
-  CHECK_FALSE(f.controller.IsConnected());
-  CHECK(f.state.Get() == "estop");
+TEST_CASE("Battery publishes only while a phone is connected, at most twice a second") {
+  Fixture f;
+  std::atomic<double> volts{12.345};
+  f.controller.SetBatteryVoltageSource([&] { return volts.load(); });
+  auto battery = f.inst.GetDoubleTopic("/Fether/robot/battery").Subscribe(-1.0);
+
+  // No phone yet: nothing published.
+  (void)f.controller.IsEnabled();
+  CHECK(battery.Get() == -1.0);
+
+  f.SendAndWait({0, 0, 0, 0}, {});
+  auto waitFor = [&](double expected) {
+    for (int i = 0; i < 400; ++i) {
+      (void)f.controller.IsEnabled();
+      if (battery.Get() == expected) return true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+  };
+  CHECK(waitFor(12.35));  // rounded to 0.01 V
+
+  // Within the period a new reading is held back...
+  volts = 11.2;
+  f.now += 100'000;
+  f.SendAndWait({0, 0, 0, 0}, {});
+  (void)f.controller.IsEnabled();
+  CHECK(battery.Get() == 12.35);
+
+  // ...and goes out once the period has passed.
+  f.now += FetherController::kBatteryPeriodMicros;
+  f.SendAndWait({0, 0, 0, 0}, {});
+  CHECK(waitFor(11.2));
 }

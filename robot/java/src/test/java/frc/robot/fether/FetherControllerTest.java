@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.wpilib.networktables.BooleanArrayPublisher;
 import org.wpilib.networktables.BooleanPublisher;
 import org.wpilib.networktables.DoubleArrayPublisher;
+import org.wpilib.networktables.DoubleSubscriber;
 import org.wpilib.networktables.IntegerPublisher;
 import org.wpilib.networktables.NetworkTableInstance;
 import org.wpilib.networktables.StringArraySubscriber;
@@ -22,10 +23,10 @@ class FetherControllerTest {
   private DoubleArrayPublisher axes;
   private BooleanArrayPublisher buttons;
   private IntegerPublisher heartbeat;
+  private IntegerPublisher povTopic;
   private StringPublisher source;
   private BooleanPublisher enabledTopic;
   private StringPublisher modeTopic;
-  private BooleanPublisher estopTopic;
   private StringSubscriber robotStateSub;
   private StringArraySubscriber robotLogSub;
   private long beat;
@@ -38,15 +39,17 @@ class FetherControllerTest {
     axes = inst.getDoubleArrayTopic("/Fether/axes").publish();
     buttons = inst.getBooleanArrayTopic("/Fether/buttons").publish();
     heartbeat = inst.getIntegerTopic("/Fether/heartbeat").publish();
+    povTopic = inst.getIntegerTopic("/Fether/pov").publish();
     source = inst.getStringTopic("/Fether/source").publish();
     enabledTopic = inst.getBooleanTopic("/Fether/enabled").publish();
     modeTopic = inst.getStringTopic("/Fether/mode").publish();
-    estopTopic = inst.getBooleanTopic("/Fether/estop").publish();
     robotStateSub = inst.getStringTopic("/Fether/robot/state").subscribe("");
     robotLogSub = inst.getStringArrayTopic("/Fether/robot/log").subscribe(new String[0]);
     controller =
         new FetherController(
             inst, "/Fether", FetherController.DEFAULT_TIMEOUT_MICROS, now::get);
+    // Keep tests off the HAL; the battery test installs its own reading.
+    controller.setBatteryVoltageSupplier(() -> 12.5);
   }
 
   @AfterEach
@@ -56,7 +59,6 @@ class FetherControllerTest {
     robotLogSub.close();
     enabledTopic.close();
     modeTopic.close();
-    estopTopic.close();
     inst.close();
   }
 
@@ -174,6 +176,7 @@ class FetherControllerTest {
   void realClockConnectsThenGoesStale() throws InterruptedException {
     // Guards the clock units (NetworkTablesJNI.now() is nanoseconds in 2027).
     try (var real = new FetherController(inst, "/Fether", 250_000, null)) {
+      real.setBatteryVoltageSupplier(() -> 12.5);
       enabledTopic.set(true);
       axes.set(new double[] {0.5, 0, 0, 0});
       heartbeat.set(++beat);
@@ -211,36 +214,6 @@ class FetherControllerTest {
     assertTrue(controller.isConnected());
     assertFalse(controller.isEnabled());
     assertEquals(0.0, controller.getLeftX());
-  }
-
-  @Test
-  void estopLatchesAndOnlyClearsOnFreshFalse() throws InterruptedException {
-    enabledTopic.set(true);
-    beatAndWait();
-    assertFalse(controller.isEstopped());
-    assertTrue(controller.isEnabled());
-
-    estopTopic.set(true);
-    beatAndWait();
-    assertTrue(controller.isEstopped());
-    assertFalse(controller.isEnabled());
-
-    // Stale: the latch survives even though the phone is no longer fresh.
-    now.addAndGet(FetherController.DEFAULT_TIMEOUT_MICROS + 1);
-    assertFalse(controller.isConnected());
-    assertTrue(controller.isEstopped());
-
-    // Reconnects still reporting estop=true: stays latched.
-    estopTopic.set(true);
-    beatAndWait();
-    assertTrue(controller.isEstopped());
-    assertFalse(controller.isEnabled());
-
-    // Only a fresh, connected estop=false clears it.
-    estopTopic.set(false);
-    beatAndWait();
-    assertFalse(controller.isEstopped());
-    assertTrue(controller.isEnabled());
   }
 
   @Test
@@ -302,16 +275,45 @@ class FetherControllerTest {
     beatAndWait();
     assertEquals("auto", robotStateSub.get());
 
-    estopTopic.set(true);
-    beatAndWait();
-    assertEquals("estop", robotStateSub.get());
-
-    estopTopic.set(false);
-    beatAndWait();
-    assertEquals("auto", robotStateSub.get());
-
     enabledTopic.set(false);
     beatAndWait();
     assertEquals("disabled", robotStateSub.get());
+  }
+
+  @Test
+  void povReadsThroughWhenEnabledAndRejectsBadAngles() throws InterruptedException {
+    enabledTopic.set(true);
+    povTopic.set(135);
+    sendAndWait(new double[] {0, 0, 0, 0}, new boolean[] {false});
+    assertEquals(135, controller.getPOV());
+    povTopic.set(100);
+    sendAndWait(new double[] {0, 0, 0, 0}, new boolean[] {false});
+    assertEquals(-1, controller.getPOV());
+    povTopic.set(90);
+    enabledTopic.set(false);
+    sendAndWait(new double[] {0, 0, 0, 0}, new boolean[] {false});
+    assertEquals(-1, controller.getPOV());
+  }
+
+  @Test
+  void batteryPublishesOnlyWhileConnectedAtMostTwiceASecond() throws InterruptedException {
+    double[] volts = {12.345};
+    controller.setBatteryVoltageSupplier(() -> volts[0]);
+    try (DoubleSubscriber battery = inst.getDoubleTopic("/Fether/robot/battery").subscribe(-1)) {
+      controller.isConnected();
+      assertEquals(-1, battery.get(), "nothing published before a phone connects");
+
+      beatAndWait();
+      assertEquals(12.35, battery.get(), 1e-9, "rounded to 0.01 V");
+
+      volts[0] = 11.2;
+      now.addAndGet(100_000);
+      beatAndWait();
+      assertEquals(12.35, battery.get(), 1e-9, "held back within the period");
+
+      now.addAndGet(FetherController.BATTERY_PERIOD_MICROS);
+      beatAndWait();
+      assertEquals(11.2, battery.get(), 1e-9, "republished once the period passes");
+    }
   }
 }

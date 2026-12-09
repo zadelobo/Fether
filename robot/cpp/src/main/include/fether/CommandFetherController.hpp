@@ -19,12 +19,21 @@ class CommandFetherController : public FetherController {
     return wpi::cmd::Trigger([this, button] { return GetRawButton(button); });
   }
 
+  /** Trigger for a D-pad angle (0, 45, ... 315); diagonals do not trigger the cardinals. */
+  wpi::cmd::Trigger POV(int angle) const {
+    return wpi::cmd::Trigger([this, angle] { return GetPOV() == angle; });
+  }
+  wpi::cmd::Trigger POVUp() const { return POV(0); }
+  wpi::cmd::Trigger POVRight() const { return POV(90); }
+  wpi::cmd::Trigger POVDown() const { return POV(180); }
+  wpi::cmd::Trigger POVLeft() const { return POV(270); }
+
   /** True while the phone is connected and fresh. */
   wpi::cmd::Trigger Connected() const {
     return wpi::cmd::Trigger([this] { return IsConnected(); });
   }
 
-  /** True while connected, the phone's enabled topic is true, and not estopped. */
+  /** True while connected and the phone's enabled topic is true. */
   wpi::cmd::Trigger Enabled() const {
     return wpi::cmd::Trigger([this] { return IsEnabled(); });
   }
@@ -37,11 +46,6 @@ class CommandFetherController : public FetherController {
   /** True while IsEnabled() and the phone is requesting auto mode. */
   wpi::cmd::Trigger Autonomous() const {
     return wpi::cmd::Trigger([this] { return IsAutonomous(); });
-  }
-
-  /** True while latched by a fresh estop report. */
-  wpi::cmd::Trigger Estopped() const {
-    return wpi::cmd::Trigger([this] { return IsEstopped(); });
   }
 };
 

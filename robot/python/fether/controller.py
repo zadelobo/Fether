@@ -10,6 +10,8 @@ MAX_BUTTONS = 12
 DEFAULT_TIMEOUT_MICROS = 250_000
 MAX_LOG_ENTRIES = 50
 _VALID_MODES = ("teleop", "auto")
+# robot/battery is republished at most this often.
+BATTERY_PERIOD_MICROS = 500_000
 
 LEFT_X, LEFT_Y, RIGHT_X, RIGHT_Y = range(4)
 
@@ -21,6 +23,13 @@ _log_seq = itertools.count(1)
 def _nt_micros() -> int:
     # ntcore's clock counts nanoseconds as of WPILib 2027.
     return ntcore._now() // 1000
+
+
+def _robot_battery_voltage() -> float:
+    # Imported lazily so the module loads without wpilib (tests use ntcore only).
+    import wpilib
+
+    return wpilib.RobotController.getBatteryVoltage()
 
 
 class FetherController:
@@ -38,16 +47,13 @@ class FetherController:
     when the stick is pushed forward, matching ``XboxController.get_left_y()``.
     Buttons are numbered from 1 like ``GenericHID.get_raw_button()``.
 
-    Enable/mode/e-stop: the real Driver Station cannot be used against a
-    Systemcore in this setup (its DS protocol is not public), so the phone
-    itself drives enable, mode and e-stop over the same NetworkTables prefix.
-    ``is_enabled()`` requires a connected, fresh phone that reports enabled
-    and is not e-stopped; ``get_raw_axis``/``get_raw_button`` (and the
-    ``get_left_x`` family) read zero/False unless enabled. An e-stop latches
-    as soon as a fresh e-stop request arrives and stays latched through a
-    stale or disconnected phone; only a fresh, connected e-stop-clear (or a
-    robot reboot) clears it. The robot's view of all of this, plus a small
-    log, is published back to the phone under ``<prefix>/robot``.
+    Enable/mode: the real Driver Station cannot be used against a Systemcore
+    in this setup (its DS protocol is not public), so the phone itself drives
+    enable and mode over the same NetworkTables prefix. The robot is enabled
+    only while the phone is connected, fresh, and its ``enabled`` topic is
+    true; ``get_raw_axis``/``get_raw_button`` (and the ``get_left_x`` family)
+    read zero/False unless enabled. The robot's view of all of this, plus a
+    small log, is published back to the phone under ``<prefix>/robot``.
     """
 
     def __init__(
@@ -68,21 +74,23 @@ class FetherController:
 
         self._axes = inst.get_double_array_topic(f"{prefix}/axes").subscribe([])
         self._buttons = inst.get_boolean_array_topic(f"{prefix}/buttons").subscribe([])
+        self._pov = inst.get_integer_topic(f"{prefix}/pov").subscribe(-1)
         self._heartbeat = inst.get_integer_topic(f"{prefix}/heartbeat").subscribe(
             0, ntcore.PubSubOptions(periodic=0.01, keep_duplicates=True)
         )
         self._source = inst.get_string_topic(f"{prefix}/source").subscribe("")
         self._mode = inst.get_string_topic(f"{prefix}/mode").subscribe("")
         self._enabled_topic = inst.get_boolean_topic(f"{prefix}/enabled").subscribe(False)
-        self._estop = inst.get_boolean_topic(f"{prefix}/estop").subscribe(False)
 
         self._state_pub = inst.get_string_topic(f"{prefix}/robot/state").publish()
         self._log_pub = inst.get_string_array_topic(f"{prefix}/robot/log").publish()
         self._log_entries: list[str] = []
+        self._battery_pub = inst.get_double_topic(f"{prefix}/robot/battery").publish()
+        self._voltage: Optional[Callable[[], float]] = _robot_battery_voltage
+        self._last_battery_micros = -1
 
-        # Latched/cached state, protected by _lock and refreshed by
-        # _evaluate_state() (see its docstring for when that happens).
-        self._estop_latched = False
+        # Cached state, protected by _lock and refreshed by _evaluate_state()
+        # (see its docstring for when that happens).
         self._cached_connected = False
         self._cached_enabled = False
         self._cached_mode = ""
@@ -148,27 +156,17 @@ class FetherController:
 
     def _evaluate_state(self) -> None:
         """Idempotent, lock-guarded: observes the phone's current fresh state,
-        updates the e-stop latch, logs each transition once, and republishes
-        ``<prefix>/robot/state`` on change. Called from the heartbeat listener
-        and from every public getter below, following the same poll-time
-        backstop pattern as the heartbeat staleness check, so a transition to
-        stale/disconnected is caught even if robot code only ever polls."""
+        logs each transition once, and republishes ``<prefix>/robot/state``
+        on change. Called from the heartbeat listener and from every public
+        getter below, following the same poll-time backstop pattern as the
+        heartbeat staleness check, so a transition to stale/disconnected is
+        caught even if robot code only ever polls."""
         connected = self._raw_connected()
         with self._lock:
             if connected:
-                estop_raw = bool(self._estop.get())
-                enabled_raw = bool(self._enabled_topic.get())
+                enabled = bool(self._enabled_topic.get())
                 raw_mode = self._mode.get()
                 mode = raw_mode if raw_mode in _VALID_MODES else ""
-
-                if estop_raw and not self._estop_latched:
-                    self._estop_latched = True
-                    self._log_locked("error", "e-stop latched")
-                elif not estop_raw and self._estop_latched:
-                    self._estop_latched = False
-                    self._log_locked("info", "e-stop cleared")
-
-                enabled = enabled_raw and not self._estop_latched
             else:
                 mode = ""
                 enabled = False
@@ -193,14 +191,28 @@ class FetherController:
                 state = "teleop"
             elif enabled and mode == "auto":
                 state = "auto"
-            elif self._estop_latched:
-                state = "estop"
             else:
                 state = "disabled"
 
             if state != self._last_state:
                 self._last_state = state
                 self._state_pub.set(state)
+
+            # Battery, for the phone's status corner: only while a phone
+            # listens, at most twice a second.
+            if connected and self._voltage is not None:
+                now = self._clock()
+                if self._last_battery_micros < 0 or now - self._last_battery_micros >= BATTERY_PERIOD_MICROS:
+                    self._battery_pub.set(round(self._voltage() * 100.0) / 100.0)
+                    self._last_battery_micros = now
+
+    def set_battery_voltage_supplier(self, supplier: Optional[Callable[[], float]]) -> None:
+        """Replaces the reading published on ``<prefix>/robot/battery`` (for
+        tests, or a robot that measures voltage elsewhere). Defaults to
+        ``wpilib.RobotController.getBatteryVoltage()``; None stops publishing."""
+        with self._lock:
+            self._voltage = supplier
+            self._last_battery_micros = -1
 
     def is_connected(self) -> bool:
         """True while heartbeats arrive within the staleness timeout."""
@@ -209,17 +221,10 @@ class FetherController:
             return self._cached_connected
 
     def is_enabled(self) -> bool:
-        """True while the phone is connected, fresh, reports enabled, and is not e-stopped."""
+        """True while the phone is connected, fresh, and reports enabled."""
         self._evaluate_state()
         with self._lock:
             return self._cached_enabled
-
-    def is_estopped(self) -> bool:
-        """True once a fresh e-stop request has latched; stays True through a
-        stale/disconnected phone until a fresh, connected e-stop-clear arrives."""
-        self._evaluate_state()
-        with self._lock:
-            return self._estop_latched
 
     def get_mode(self) -> str:
         """"teleop" or "auto" as currently requested by a connected phone; "" otherwise."""
@@ -255,6 +260,14 @@ class FetherController:
         values = self._buttons.get()
         return button - 1 < len(values) and bool(values[button - 1])
 
+    def get_pov(self) -> int:
+        """D-pad as a WPILib POV angle: 0 up, 90 right, 180 down, 270 left, diagonals
+        in between. -1 when released, missing, stale or not enabled."""
+        if not self.is_enabled():
+            return -1
+        v = int(self._pov.get())
+        return v if 0 <= v <= 315 and v % 45 == 0 else -1
+
     def get_left_x(self) -> float:
         return self.get_raw_axis(LEFT_X)
 
@@ -285,12 +298,13 @@ class FetherController:
         for sub in (
             self._axes,
             self._buttons,
+            self._pov,
             self._heartbeat,
             self._source,
             self._mode,
             self._enabled_topic,
-            self._estop,
         ):
             sub.close()
         self._state_pub.close()
         self._log_pub.close()
+        self._battery_pub.close()

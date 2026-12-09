@@ -17,18 +17,16 @@ class FakePhone:
         self.source = inst.get_string_topic("/Fether/source").publish()
         self.mode = inst.get_string_topic("/Fether/mode").publish()
         self.enabled = inst.get_boolean_topic("/Fether/enabled").publish()
-        self.estop = inst.get_boolean_topic("/Fether/estop").publish()
         self.robot_state = inst.get_string_topic("/Fether/robot/state").subscribe("")
         self.robot_log = inst.get_string_array_topic("/Fether/robot/log").subscribe([])
         self.beats = itertools.count(1)
         self.beat = 0
 
-    def send(self, axes, buttons, enabled=True, mode="teleop", estop=False) -> None:
+    def send(self, axes, buttons, enabled=True, mode="teleop") -> None:
         self.axes.set(axes)
         self.buttons.set(buttons)
         self.enabled.set(enabled)
         self.mode.set(mode)
-        self.estop.set(estop)
         self.beat = next(self.beats)
         self.heartbeat.set(self.beat)
 
@@ -47,6 +45,8 @@ def env():
     phone = FakePhone(inst)
     clock = Clock()
     controller = FetherController(inst, "/Fether", 250_000, clock)
+    # Keep tests off wpilib/HAL; the battery test installs its own reading.
+    controller.set_battery_voltage_supplier(lambda: 12.5)
     yield inst, phone, clock, controller
     controller.close()
     ntcore.NetworkTableInstance.destroy(inst)
@@ -66,7 +66,6 @@ def test_no_phone_reads_disconnected_and_zero(env):
     _, _, _, c = env
     assert not c.is_connected()
     assert not c.is_enabled()
-    assert not c.is_estopped()
     assert c.get_mode() == ""
     assert not c.is_teleop()
     assert not c.is_autonomous()
@@ -135,6 +134,7 @@ def test_real_clock_connects_then_goes_stale():
     try:
         phone = FakePhone(inst)
         c = FetherController(inst)
+        c.set_battery_voltage_supplier(lambda: 12.5)
         phone.send([0.5, 0, 0, 0], [True])
         deadline = time.monotonic() + 0.5
         while not c.is_connected() and time.monotonic() < deadline:
@@ -156,7 +156,6 @@ def test_missing_enabled_topic_reads_disabled(env):
     phone.axes.set([0.5, 0, 0, 0])
     phone.buttons.set([True])
     phone.mode.set("teleop")
-    phone.estop.set(False)
     phone.beat = next(phone.beats)
     phone.heartbeat.set(phone.beat)  # note: phone.enabled.set(...) deliberately never called
     for _ in range(400):
@@ -196,42 +195,6 @@ def test_mode_drives_teleop_and_autonomous(env):
     send_and_wait(phone, clock, c, [0, 0, 0, 0], [], enabled=True, mode="bogus")
     assert c.get_mode() == ""
     assert not c.is_teleop() and not c.is_autonomous()
-
-
-def test_estop_latches_and_survives_stale_then_clears_on_fresh_false(env):
-    _, phone, clock, c = env
-    send_and_wait(phone, clock, c, [0.5, 0, 0, 0], [True], enabled=True, mode="teleop", estop=True)
-    assert c.is_estopped()
-    assert not c.is_enabled()
-    assert c.get_raw_axis(0) == 0.0
-
-    # Going stale (phone still reporting the same estop=True value) keeps the latch.
-    clock.now += 251_000
-    assert not c.is_connected()
-    assert c.is_estopped()
-
-    # A fresh connection that still reports estop=True keeps the latch, and does
-    # not re-enable the robot even though enabled=True is still being sent.
-    send_and_wait(phone, clock, c, [0.5, 0, 0, 0], [True], enabled=True, mode="teleop", estop=True)
-    assert c.is_connected()
-    assert c.is_estopped()
-    assert not c.is_enabled()
-
-    # Only a connected, fresh estop=False clears it.
-    send_and_wait(phone, clock, c, [0.5, 0, 0, 0], [True], enabled=True, mode="teleop", estop=False)
-    assert not c.is_estopped()
-    assert c.is_enabled()
-    assert c.get_raw_axis(0) == 0.5
-
-
-def test_estop_latch_survives_disconnect(env):
-    _, phone, clock, c = env
-    send_and_wait(phone, clock, c, [0, 0, 0, 0], [], enabled=True, mode="teleop", estop=True)
-    assert c.is_estopped()
-    # Stop sending heartbeats entirely (disconnect, not merely stale-but-matching).
-    clock.now += 251_000
-    assert not c.is_connected()
-    assert c.is_estopped()
 
 
 def test_log_ring_format_cap_and_sequence(env):
@@ -294,13 +257,47 @@ def test_state_echo_values(env):
     send_and_wait(phone, clock, c, [0, 0, 0, 0], [], enabled=True, mode="auto")
     wait_for_state("auto")
 
-    send_and_wait(phone, clock, c, [0, 0, 0, 0], [], enabled=True, mode="teleop", estop=True)
-    wait_for_state("estop")
+    send_and_wait(phone, clock, c, [0, 0, 0, 0], [], enabled=False, mode="teleop")
+    wait_for_state("disabled")
 
-    # Latch survives disconnect: state stays "estop", not "disabled".
-    clock.now += 251_000
-    c.is_connected()  # force a poll-time re-evaluation
-    wait_for_state("estop")
 
-    send_and_wait(phone, clock, c, [0, 0, 0, 0], [], enabled=True, mode="teleop", estop=False)
-    wait_for_state("teleop")
+def test_pov_follows_phone_and_is_gated_on_enabled(env):
+    inst, phone, clock, c = env
+    pov = inst.get_integer_topic("/Fether/pov").publish()
+    pov.set(135)
+    send_and_wait(phone, clock, c, [0, 0, 0, 0], [False], enabled=True)
+    assert c.get_pov() == 135
+    pov.set(100)  # not a multiple of 45
+    send_and_wait(phone, clock, c, [0, 0, 0, 0], [False], enabled=True)
+    assert c.get_pov() == -1
+    pov.set(90)
+    send_and_wait(phone, clock, c, [0, 0, 0, 0], [False], enabled=False)
+    assert c.get_pov() == -1
+
+
+def test_battery_publishes_only_while_connected_at_most_twice_a_second(env):
+    from fether.controller import BATTERY_PERIOD_MICROS
+
+    inst, phone, clock, controller = env
+    volts = [12.345]
+    controller.set_battery_voltage_supplier(lambda: volts[0])
+    battery = inst.get_double_topic("/Fether/robot/battery").subscribe(-1.0)
+
+    controller.is_connected()
+    assert battery.get() == -1.0  # nothing before a phone connects
+
+    send_and_wait(phone, clock, controller, [0, 0, 0, 0], [])
+    controller.is_connected()
+    assert battery.get() == pytest.approx(12.35)  # rounded to 0.01 V
+
+    volts[0] = 11.2
+    clock.now += 100_000
+    send_and_wait(phone, clock, controller, [0, 0, 0, 0], [])
+    controller.is_connected()
+    assert battery.get() == pytest.approx(12.35)  # held back within the period
+
+    clock.now += BATTERY_PERIOD_MICROS
+    send_and_wait(phone, clock, controller, [0, 0, 0, 0], [])
+    controller.is_connected()
+    assert battery.get() == pytest.approx(11.2)
+    battery.close()

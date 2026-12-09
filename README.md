@@ -1,6 +1,6 @@
 # Fether
 
-Drive an FRC Systemcore robot from an iPhone: on-screen sticks and buttons, or a game controller plugged into the phone's USB port or paired over Bluetooth. The phone publishes driver input, a Teleop/Auto mode, and Enable/E-Stop requests to robot code over NetworkTables 4 (NT4), and shows the robot's state and log lines.
+Drive an FRC Systemcore robot from an iPhone: on-screen sticks and buttons, or a game controller plugged into the phone's USB port or paired over Bluetooth. The phone publishes driver input, a Teleop/Auto mode, and Enable requests to robot code over NetworkTables 4 (NT4), and shows the robot's state and log lines.
 
 **The phone does not enable WPILib itself.** Systemcore's Driver Station link (MrcLib) has no public wire protocol, so the app cannot act as a real Driver Station. Instead the robot library (`FetherController`) gates driver input on the phone's Enable and mode, and your robot code runs from those (`isTeleop()`, `isAutonomous()`) instead of from `teleopPeriodic`. WPILib's own enabled state stays whatever the official Driver Station says.
 
@@ -15,7 +15,7 @@ iPhone (Fether app) ──NT4 / WebSocket :5810──▶ Systemcore robot code �
 | Path | What it is |
 | --- | --- |
 | `ios/` | iPhone app (SwiftUI, iOS 17+). `project.yml` generates the Xcode project |
-| `ios/Packages/FetherCore/` | Swift package: NT4 client, MessagePack codec, input model, layouts. No UIKit, so it builds and tests on macOS and Linux |
+| `ios/Packages/FetherCore/` | Swift package: NT4 client, MessagePack codec, input model. No UIKit, so it builds and tests on macOS and Linux |
 | `ios/Packages/FetherCore/Sources/fether-cli/` | Headless stand-in for the phone: publishes a scripted input pattern, for testing robot code without an iPhone |
 | `robot/cpp/` | `FetherController` / `CommandFetherController` for C++ plus an example robot project (WPILib 2027.0.0-alpha-8) |
 | `robot/java/` | The same for Java |
@@ -29,31 +29,31 @@ The app publishes four topics at 50 Hz. Robot code never needs to read them dire
 | Topic | NT type | Content |
 | --- | --- | --- |
 | `/Fether/axes` | `double[]` | `[leftX, leftY, rightX, rightY]`, each -1 to 1. Y is negative when pushed forward, like `XboxController.getLeftY()` |
-| `/Fether/buttons` | `boolean[]` | Up to 12, in layout order. Element 0 is button 1 |
+| `/Fether/buttons` | `boolean[]` | 12, in a fixed Xbox order for touch and game controllers alike: A, B, X, Y, L1/LB, R1/RB, Back, Start, L3, R3, L2/LT, R2/RT. Element 0 is button 1. The touch pad has no Back, Start, L3 or R3 and sends them false |
+| `/Fether/pov` | `int` | D-pad as a WPILib POV angle: 0 up, 90 right, 180 down, 270 left, diagonals 45/135/225/315, -1 released. Read it with `getPOV()` (`get_pov()` in Python) or the `POVUp/Right/Down/Left` triggers on the command controller. A robot library that predates this topic ignores it |
 | `/Fether/heartbeat` | `int` | Increments on every publish |
 | `/Fether/source` | `string` | `touch` or `gamepad` |
 | `/Fether/mode` | `string` | `teleop` or `auto` |
 | `/Fether/enabled` | `boolean` | The driver's Enable request. Always false after a (re)connect |
-| `/Fether/estop` | `boolean` | E-stop latch. Stays true until the driver clears it in the app |
 
 The robot library publishes two topics back, which the app reads:
 
 | Topic | NT type | Content |
 | --- | --- | --- |
-| `/Fether/robot/state` | `string` | `disabled`, `teleop`, `auto` or `estop`: what the robot is honoring right now |
+| `/Fether/robot/state` | `string` | `disabled`, `teleop` or `auto`: what the robot is honoring right now |
 | `/Fether/robot/log` | `string[]` | Newest 50 log lines, oldest first, each `<seq>\t<level>\t<text>` with level `debug`, `info`, `warn` or `error` |
+| `/Fether/robot/battery` | `double` | Battery volts from `RobotController.getBatteryVoltage()`, rounded to 0.01 and republished at most twice a second while a phone is connected. Override with `setBatteryVoltageSupplier` (`SetBatteryVoltageSource` in C++, `set_battery_voltage_supplier` in Python). The app shows `--` when a robot library doesn't publish it |
 
 The phone appears in NT viewers as `Fether-<driver name>`.
 
 ## Safety model
 
-Five layers, each independent of the others:
+Four layers, each independent of the others:
 
 1. **Robot-side watchdog.** If `heartbeat` has not changed for 250 ms, `isConnected()` goes false and every axis and button reads zero/false. Staleness is measured by robot-side receive time (an NT value listener, with a poll-time backstop), so it does not depend on the phone's clock or on how often robot code calls the library
 2. **App lifecycle.** When the app leaves the foreground (call, notification shade, Control Center, app switch), it publishes zeros once, stops publishing and closes the socket
 3. **Neutral latch.** After every (re)connect, and whenever the input device changes (controller plugged in, touch/controller switch), the app sends zeros until the driver's input has been neutral once. A stick or trigger held through a reconnect cannot move the robot
-4. **Enable is explicit and short-lived.** The app publishes `enabled = false` after every (re)connect, when the app leaves the foreground, and when the mode changes; a missing `enabled` topic reads as disabled on the robot. The robot library returns zero for every axis and button unless the phone is connected, enabled and not e-stopped
-5. **E-stop latches on the robot.** Once the robot sees `estop = true` it stays stopped through a stale or lost phone, and clears only when a connected phone reports `estop = false`. The app keeps its own latch across reconnects and asks for confirmation to clear it. E-stop is only as strong as the robot code that reads it: it is not a hardware cutoff, and it does not replace the official Driver Station's E-stop or the robot's physical e-stop
+4. **Enable is explicit and short-lived.** The app publishes `enabled = false` after every (re)connect, when the app leaves the foreground, and when the mode changes; a missing `enabled` topic reads as disabled on the robot. The robot library returns zero for every axis and button unless the phone is connected and enabled. Disable is the only stop: there is no e-stop latch
 
 ## Using it in robot code
 
@@ -88,13 +88,13 @@ Run your drive logic from the phone's state, because WPILib is not enabled by th
   if (phone.isTeleop()) drive.arcadeDrive(-phone.getLeftY(), -phone.getRightX());
   else drive.stopMotor();
 }
-// Commands: phone.autonomous().whileTrue(autoCommand);  phone.teleop(), phone.enabled(), phone.estopped()
+// Commands: phone.autonomous().whileTrue(autoCommand);  phone.teleop(), phone.enabled()
 phone.logInfo("Intake jammed");   // shows in the app's Robot log
 ```
 
 **Commands bound to the phone must call `ignoringDisable(true)`** (`IgnoringDisable(true)` in C++, `ignoring_disable(True)` in Python). WPILib itself stays disabled, and the command scheduler cancels any command that does not run when disabled, so `phone.button(1).whileTrue(intake.run())` does nothing without it. Default commands have the same rule. The example projects show the pattern.
 
-`FetherController` has no dependency beyond ntcore. `CommandFetherController` adds `button(n)` and `connected()` Triggers and needs the Commands V2 vendordep (C++/Java) or the `commands2` component (Python). API: `getRawAxis(int)`, `getRawButton(int)` (1-based; zero unless `isEnabled()`), `isConnected()`, `isEnabled()`, `isEstopped()`, `isTeleop()`, `isAutonomous()`, `getMode()`, `logDebug/logInfo/logWarn/logError(String)`, `getLeftX/LeftY/RightX/RightY()`, `getButtonCount()`, `getSource()`, `getMicrosSinceHeartbeat()`. Out-of-range indexes and short arrays read as zero; nothing throws.
+`FetherController` has no dependency beyond ntcore. `CommandFetherController` adds `button(n)` and `connected()` Triggers and needs the Commands V2 vendordep (C++/Java) or the `commands2` component (Python). API: `getRawAxis(int)`, `getRawButton(int)` (1-based; zero unless `isEnabled()`), `isConnected()`, `isEnabled()`, `isTeleop()`, `isAutonomous()`, `getMode()`, `logDebug/logInfo/logWarn/logError(String)`, `getLeftX/LeftY/RightX/RightY()`, `getButtonCount()`, `getSource()`, `getMicrosSinceHeartbeat()`. Out-of-range indexes and short arrays read as zero; nothing throws.
 
 The example projects drive arcade-style from the phone (button 1 = half speed) and publish `/FetherDemo/PhoneConnected`, `InputSource`, `HeartbeatAgeMs`, `MotorOutputs` and `RobotPose` for Elastic or AdvantageScope. They write motor outputs to variables, because WPILib 2027 has no built-in PWM motor classes: replace the two lambdas with your vendor's motor controllers.
 
@@ -142,23 +142,29 @@ Join the robot's Wi-Fi, then pick a preset in Settings:
 
 iOS asks for Local Network permission on first connect. If you decline, nothing connects: re-enable it under Settings › Privacy & Security › Local Network. The app shows a hint after 6 s of failed attempts. The status pill shows the round-trip time once connected.
 
-### Enable, mode, E-stop and the log
+### Two orientations
 
-A control bar sits under the status row:
+Hold the phone **sideways for the controller** and **upright for the panel**. Rotating never changes enable state.
 
-- **Teleop / Auto** picks the mode. Changing it while enabled disables the robot; press Enable again.
-- **ENABLE / DISABLE** turns driver input on or off. It is only available while connected and not e-stopped. Losing the connection, a reconnect, backgrounding the app, or a mode change all drop back to disabled.
-- **E-STOP** is always available, even offline. It disables immediately and latches; **CLEAR E-STOP** asks for confirmation and leaves the robot disabled.
-- The status chip shows what the robot reports. "Robot not reporting: update robot code" means it is not running the updated `fether` library; "Robot ignoring enable" means it reports `disabled` while you asked for enable.
-- **Log** opens the robot log: lines from `phone.logInfo(...)` and the library's own events (phone connected or lost, enabled, mode, e-stop), plus the app's events. Options: minimum level, show or hide app events, pause, clear, auto-scroll, wrap, and Share to export as text.
+**Controller (landscape).** A fixed gamepad: D-pad, L1/L2 and R1/R2, two stick pads and A/B/X/Y. A stick's neutral point is wherever your thumb lands in its pad, and it springs back to zero on release. The bottom-left corner shows the link, round-trip time and robot battery. The bottom-right corner shows the mode (TELEOP or AUTO) and a controller icon when a game controller is driving.
 
-### Touch controls
+- **Enable:** put three fingers down anywhere and swipe up. The green glow rises with your fingers and commits at about half the screen height. Lifting early cancels.
+- **Disable:** touch the screen with three fingers. It disables the moment the third finger lands.
+- The screen edge glows with the state: **blue** no link (pulsing while connecting), **red** connected and disabled, **amber** enable requested but the robot hasn't confirmed, **green** enabled. The status text and mark say the same thing, so color is never the only cue.
+- Enable is a rising double tap and disable is one heavy thud, so you can feel which happened without looking.
+- A tutorial shows the gestures the first time; replay it from Settings.
 
-Landscape only. Two floating sticks (the base appears where your thumb lands) spring to zero on release. Up to 12 buttons sit in a configurable grid; each layout sets its name, columns, button labels and order, and stick dead zone, and is saved on the phone as JSON. Buttons give a light haptic tap.
+**Panel (portrait).** Three tabs:
+
+- **Drive:** ENABLE and DISABLE side by side (the one in effect is lit), Teleop / Auto, what the robot reports, link, battery and host, and the connected game controller with a live view of its input. Changing mode while enabled disables the robot; enable again.
+- **Log:** lines from `phone.logInfo(...)` and the library's own events (phone connected or lost, enabled, mode), plus the app's events. Minimum level, app events on or off, wrap, pause, clear and Share.
+- **Settings:** host presets or a custom address, driver name, stick dead zone, control-press haptics, replay the gesture tutorial, and version info.
+
+In portrait the touch pad isn't on screen, so touch input reads neutral; a game controller still drives. Losing the connection, a reconnect, locking the phone, switching apps, or a mode change all drop back to disabled.
 
 ### Game controllers (USB and Bluetooth)
 
-Plug a controller into the iPhone's USB-C port (or Lightning through Apple's Lightning to USB 3 Camera Adapter), or pair it over Bluetooth. iOS recognizes these over either link: Xbox Wireless/Series, PlayStation DualSense and DualShock 4, Nintendo Switch Pro, and MFi controllers. When one connects, the touch sticks give way to a live view of the values being sent. A Settings toggle keeps the touch controls instead.
+Plug a controller into the iPhone's USB-C port (or Lightning through Apple's Lightning to USB 3 Camera Adapter), or pair it over Bluetooth. iOS recognizes these over either link: Xbox Wireless/Series, PlayStation DualSense and DualShock 4, Nintendo Switch Pro, and MFi controllers. A connected controller always drives: the on-screen pad becomes a live mirror of it, and touch comes back when it disconnects.
 
 iOS gives apps no raw USB HID access, so a generic USB gamepad that iOS itself does not recognize (most DirectInput or "PC" pads) cannot be used by this or any App Store app. With several controllers connected, the one touched last drives.
 
@@ -178,6 +184,9 @@ Controller mapping (buttons 1-10 match WPILib `XboxController` numbering):
 | 10 | Right stick press | R3 |
 | 11 | Left trigger past 50% | L2 past 50% |
 | 12 | Right trigger past 50% | R2 past 50% |
+| POV | D-pad | D-pad |
+
+The Home/Guide button is reserved by iOS and is never delivered to apps.
 
 ## Testing without an iPhone
 
@@ -191,17 +200,17 @@ cd ios/Packages/FetherCore && swift build && swift test
 .build/debug/fether-cli --host 127.0.0.1 --seconds 10 --pattern sweep
 ```
 
-`--enable` enables the robot after connecting and `--mode auto` selects autonomous; `--estop-after S` latches an e-stop S seconds in. Robot state and log lines are printed as they arrive. `--pattern hold` holds full forward (the neutral latch keeps it at zero), `--drop-after S` kills the process mid-drive with no zero frame, to exercise the robot watchdog. `tools/watch_robot_status.py` prints the example robot's connection state as it changes.
+`--enable` enables the robot after connecting and `--mode auto` selects autonomous. Robot state and log lines are printed as they arrive. `--pattern hold` holds full forward (the neutral latch keeps it at zero), `--drop-after S` kills the process mid-drive with no zero frame, to exercise the robot watchdog. `tools/watch_robot_status.py` prints the example robot's connection state as it changes.
 
 ## Verification status
 
 | Component | How it was verified |
 | --- | --- |
-| FetherCore (NT4, MessagePack, time sync, reconnect, neutral latch, layouts) | 27 unit tests (including enable/e-stop on the wire and robot log decoding), including the NT4 spec's example frame; live against ntcore 2026.2.2 (Python) and the 2027.0.0-alpha-8 C++, Java and Python robot servers: NT4 4.1 negotiated, 50.0 Hz, 22 ms worst gap |
+| FetherCore (NT4, MessagePack, time sync, reconnect, neutral latch) | 28 unit tests (including enable on the wire, robot log and battery decoding), including the NT4 spec's example frame; live against ntcore 2026.2.2 (Python) and the 2027.0.0-alpha-8 C++, Java and Python robot servers: NT4 4.1 negotiated, 50.0 Hz, 22 ms worst gap |
 | C++ / Java / Python robot libraries | 7 / 6 / 6 tests against real alpha-8 ntcore, including a real-clock watchdog test; C++ also cross-compiled for Systemcore |
 | End to end (each language) | Robot sim + `fether-cli`: connected within one loop; killing the client zeroes the robot 250-260 ms later |
-| Enable / mode / E-stop / log (robot side) | Python 15 tests, C++ 13 tests (also re-run directly 15 times), Java 13 tests, all against real alpha-8 ntcore. Python example in WPILib sim driven by `fether-cli`: motors follow the sticks only while enabled, autonomous runs the demo command, e-stop latches, enable does not survive a reconnect |
-| iOS app (`ios/Fether/`) | Compiles for the iOS Simulator with Xcode 27 (`xcodebuild`). **The UI has not been run or tapped through yet** (control bar, log view, E-stop, status chip). The same Swift client was exercised end to end through `fether-cli` |
+| Enable / mode / log / battery (robot side) | C++ 13 test cases and Java 14 tests pass, including battery publishing. The Python tests were edited but not run (no `ntcore` in this environment). The earlier live runs (Python example in WPILib sim driven by `fether-cli`) predate the removal and should be repeated |
+| iOS app (`ios/Fether/`) | Builds for the Simulator and an iPhone 16 Pro. Screenshots checked on iPhone SE (Simulator): portrait panel; landscape controller in coach, disabled and enabled states. Installed and launched on a physical iPhone. **Not yet verified by hand:** the three-finger gestures, haptics, real rotation, the gamepad mirror, and a live robot connection |
 | Systemcore hardware | Not yet tested (milestone 5) |
 
 Findings from building against 2027 alpha-8 that affect any NT code: `wpi::nt::Now()`, `NetworkTablesJNI.now()` and `ntcore._now()` count **nanoseconds** (microseconds through 2026); and in a Java test JVM, NT listeners stop firing on instances created after another instance is closed (hence the watchdog's poll-time backstop).

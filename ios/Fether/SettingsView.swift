@@ -1,162 +1,212 @@
 import SwiftUI
 import FetherCore
 
-struct SettingsView: View {
+struct SettingsTab: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
     @State private var customHost = ""
+    @State private var hostError: String?
+    @State private var tutorialQueued = false
+    @FocusState private var focus: Field?
+
+    private enum Field { case host, name }
 
     var body: some View {
         @Bindable var model = model
-        NavigationStack {
-            Form {
-                Section {
-                    ForEach(HostPreset.all) { preset in
-                        Button {
-                            model.host = preset.host
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(preset.name)
-                                    Text(preset.host).font(.caption.monospaced()).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if model.host == preset.host { Image(systemName: "checkmark") }
-                            }
+        ScrollView {
+            VStack(spacing: 22) {
+                VStack(spacing: 8) {
+                    SectionLabel("Connection")
+                    Plate {
+                        ForEach(HostPreset.all) { preset in
+                            presetRow(preset)
+                            Rule()
                         }
-                        .foregroundStyle(.primary)
+                        HStack(spacing: 10) {
+                            TextField("", text: $customHost,
+                                      prompt: Text("Custom address, e.g. 10.23.67.2").foregroundStyle(Theme.porcelainDim))
+                                .focused($focus, equals: .host)
+                                .onChange(of: customHost) { _, _ in hostError = nil }
+                                .keyboardType(.numbersAndPunctuation)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .submitLabel(.done)
+                                .onSubmit(applyCustom)
+                                .font(.fetherMono(.body, size: 15))
+                            Button("Use", action: applyCustom)
+                                .buttonStyle(InkButtonStyle(height: 34))
+                                .disabled(customHost.trimmingCharacters(in: .whitespaces).isEmpty)
+                            if !HostPreset.all.contains(where: { $0.host == model.host }) { SelectedMark() }
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 52)
                     }
-                    HStack {
-                        TextField("Custom address, e.g. 192.168.1.20", text: $customHost)
-                            .keyboardType(.numbersAndPunctuation)
+                    if let hostError {
+                        Text(hostError).font(.fetherCaption).foregroundStyle(Theme.scarlet)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else if !HostPreset.all.contains(where: { $0.host == model.host }) {
+                        Text("Using \(model.host)").font(.fetherCaption).foregroundStyle(Theme.porcelainDim)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+
+                VStack(spacing: 8) {
+                    SectionLabel("Driver name")
+                    Plate {
+                        TextField("", text: $model.driverName, prompt: Text("iPhone").foregroundStyle(Theme.porcelainDim))
+                            .focused($focus, equals: .name)
+                            .onChange(of: model.driverName) { _, name in
+                                if name.count > 24 { model.driverName = String(name.prefix(24)) }
+                            }
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                            .font(.body.monospaced())
-                            .onSubmit(applyCustom)
-                        Button("Use", action: applyCustom)
-                            .disabled(customHost.trimmingCharacters(in: .whitespaces).isEmpty)
-                        if !HostPreset.all.contains(where: { $0.host == model.host }) {
-                            Image(systemName: "checkmark")
-                        }
+                            .submitLabel(.done)
+                            .font(.fetherBody)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 52)
                     }
-                    TextField("Driver name", text: $model.driverName)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } header: {
-                    Text("Robot")
-                } footer: {
-                    Text("For WPILib simulation on a Mac, enter the Mac's LAN IP. The robot sees this phone as Fether-\(model.driverName) in NT viewers.")
+                    note("The robot sees this phone as Fether-\(model.driverName). For WPILib simulation on a Mac, use the Mac's LAN address.")
                 }
 
-                Section("Touch layout") {
-                    ForEach(model.layoutDoc.layouts) { layout in
-                        NavigationLink {
-                            LayoutEditor(layout: layout)
-                        } label: {
-                            HStack {
-                                Text(layout.name)
-                                Spacer()
-                                Text("\(layout.buttons.count) buttons").foregroundStyle(.secondary)
-                                if layout.id == model.layoutDoc.selectedID {
-                                    Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
-                                }
-                            }
+                VStack(spacing: 8) {
+                    SectionLabel("Driving")
+                    Plate {
+                        ReadoutRow(label: "Stick dead zone") {
+                            InkStepper(value: $model.deadZone)
                         }
-                        .swipeActions(edge: .leading) {
-                            Button("Use") { model.selectLayout(layout.id) }.tint(.accentColor)
-                        }
+                        Rule()
+                        InkToggle(title: "Control haptics", isOn: $model.hapticsOn)
                     }
-                    .onDelete(perform: model.deleteLayouts)
-                    Button("New layout", systemImage: "plus", action: model.addLayout)
+                    note("Enable and disable always buzz, whatever this is set to.")
                 }
 
-                Section {
-                    if model.gamepads.controllers.isEmpty {
-                        Text("No controller connected").foregroundStyle(.secondary)
+                VStack(spacing: 8) {
+                    SectionLabel("Gestures")
+                    Button(tutorialQueued ? "Tutorial plays in landscape" : "Replay gesture tutorial") {
+                        model.coachSeen = false
+                        tutorialQueued = true
                     }
-                    ForEach(model.gamepads.controllers) { pad in
-                        HStack {
-                            Image(systemName: "gamecontroller.fill")
-                            VStack(alignment: .leading) {
-                                Text(pad.name)
-                                Text(pad.category).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if !pad.supported {
-                                Text("Unsupported").font(.caption).foregroundStyle(Theme.amber)
-                            } else if pad.id == model.gamepads.active?.id {
-                                Text("Active").font(.caption).foregroundStyle(Theme.green)
-                            }
-                        }
+                    .buttonStyle(InkButtonStyle(height: 48))
+                    .frame(maxWidth: .infinity)
+                    note("Landscape: three fingers swipe up to enable. Touch with three fingers to disable.")
+                }
+
+                VStack(spacing: 8) {
+                    SectionLabel("About")
+                    Plate {
+                        ReadoutRow(label: "App") { value(appVersion) }
+                        Rule()
+                        ReadoutRow(label: "Protocol") { value("NT4 · /Fether") }
+                        Rule()
+                        ReadoutRow(label: "Port") { value("5810") }
                     }
-                    Toggle("Use touch controls with a controller connected", isOn: $model.preferTouch)
-                } header: {
-                    Text("Controllers")
-                } footer: {
-                    Text("Plug in over USB-C (or Lightning with Apple's camera adapter) or pair over Bluetooth. iOS supports Xbox, PlayStation DualSense and DualShock 4, Nintendo Switch Pro, and MFi controllers. Generic USB gamepads that iOS does not recognize cannot be used. The controller last touched drives the robot. Buttons 1–10 follow WPILib XboxController numbering; 11 and 12 are the triggers.")
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.enamel)
-            .listRowBackground(Theme.enamelRaised)
-            .toolbarBackground(Theme.enamel, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
-            .onAppear {
-                if !HostPreset.all.contains(where: { $0.host == model.host }) { customHost = model.host }
-            }
+            .padding(20)
         }
+        .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .tint(Theme.accent)
+    }
+
+    private func presetRow(_ preset: HostPreset) -> some View {
+        Button {
+            model.host = preset.host
+            hostError = nil
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(preset.name).font(.fetherBody).foregroundStyle(Theme.porcelain)
+                    Text(preset.host).font(.fetherCaption).foregroundStyle(Theme.porcelainDim)
+                }
+                Spacer()
+                if model.host == preset.host { SelectedMark() }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 56)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(model.host == preset.host ? .isSelected : [])
+    }
+
+    private func value(_ text: String) -> some View {
+        Text(text).font(.fetherMono(.body, size: 15)).foregroundStyle(Theme.porcelain)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.fether(.footnote, size: 13))
+            .foregroundStyle(Theme.porcelainDim)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        let v = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let b = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(v) (\(b))"
+    }
+
+    /// Lenient: any hostname, `.local` name or IP with an optional port. Only obvious mistakes fail.
+    static func validate(_ host: String) -> String? {
+        if host.contains("://") { return "Enter just the address, without http://" }
+        if host.contains("/") { return "Enter just the address, without a path" }
+        if host.contains(where: \.isWhitespace) { return "Addresses can't contain spaces" }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-_:[]"))
+        if host.unicodeScalars.contains(where: { !allowed.contains($0) }) { return "That address has characters a host can't use" }
+        return nil
     }
 
     private func applyCustom() {
         let h = customHost.trimmingCharacters(in: .whitespaces)
         guard !h.isEmpty else { return }
-        model.host = h
+        hostError = Self.validate(h)
+        if hostError == nil {
+            model.host = h
+            focus = nil
+        }
     }
 }
 
-struct LayoutEditor: View {
-    @Environment(AppModel.self) private var model
-    @State var layout: ControllerLayout
+/// − value + in ink, for the dead zone (0 to 0.30, steps of 0.02).
+private struct InkStepper: View {
+    @Binding var value: Double
 
     var body: some View {
-        Form {
-            Section {
-                TextField("Name", text: $layout.name)
-                Stepper("Columns: \(layout.columns)", value: $layout.columns, in: 1...6)
-                VStack(alignment: .leading) {
-                    Text("Stick dead zone: \(Int(layout.deadZone * 100))%")
-                    Slider(value: $layout.deadZone, in: 0...0.5, step: 0.01)
-                }
-                Button("Use this layout") { model.selectLayout(layout.id) }
-                    .disabled(model.layoutDoc.selectedID == layout.id)
-            }
-            Section {
-                ForEach($layout.buttons) { $spec in
-                    let number = (layout.buttons.firstIndex(of: spec) ?? 0) + 1
-                    HStack {
-                        Text("\(number)").monospacedDigit().foregroundStyle(.secondary).frame(width: 28)
-                        TextField("Label", text: $spec.label)
-                    }
-                }
-                .onDelete { layout.buttons.remove(atOffsets: $0) }
-                .onMove { layout.buttons.move(fromOffsets: $0, toOffset: $1) }
-                Button("Add button", systemImage: "plus") {
-                    layout.buttons.append(ButtonSpec(label: "\(layout.buttons.count + 1)"))
-                }
-                .disabled(layout.buttons.count >= InputSnapshot.maxButtons)
-            } header: {
-                Text("Buttons (\(layout.buttons.count) of \(InputSnapshot.maxButtons))")
-            } footer: {
-                Text("Order sets the robot button number: the first button is getRawButton(1).")
-            }
+        HStack(spacing: 0) {
+            step("minus", -0.02).accessibilityLabel("Decrease")
+            Text(String(format: "%.2f", value))
+                .font(.fetherMono(.body, size: 15, weight: .medium).monospacedDigit())
+                .foregroundStyle(Theme.porcelain)
+                .frame(width: 56)
+            step("plus", 0.02).accessibilityLabel("Increase")
         }
-        .navigationTitle(layout.name)
-        .toolbar { EditButton() }
-        .onChange(of: layout) { _, new in model.updateLayout(new) }
+        .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.outline, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityValue(String(format: "%.2f", value))
+    }
+
+    private func step(_ symbol: String, _ delta: Double) -> some View {
+        Button {
+            value = min(max(((value + delta) * 50).rounded() / 50, 0), 0.30)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Theme.porcelain)
+                .frame(width: 40, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The selected marker: ink, not blue.
+struct SelectedMark: View {
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: 14, weight: .bold))
+            .foregroundStyle(Theme.accent)
+            .accessibilityLabel("Selected")
     }
 }

@@ -1,0 +1,289 @@
+import SwiftUI
+import FetherCore
+
+/// Vertical: the control panel. Drive, Log and Settings behind a drawn tab bar.
+struct PanelScreen: View {
+    @Environment(AppModel.self) private var model
+    @SceneStorage("panelTab") private var tab: PanelTab = .drive
+
+    var body: some View {
+        ZStack {
+            Theme.enamel.ignoresSafeArea()
+            EdgeGlow(glow: model.glow)
+            VStack(spacing: 0) {
+                PanelHeader()
+                    .padding(.horizontal, 20)
+                    .padding(.top, 6)
+                    .padding(.bottom, 10)
+                Theme.hairline.frame(height: 1)
+                Group {
+                    switch tab {
+                    case .drive: DriveTab()
+                    case .log: LogTab()
+                    case .settings: SettingsTab()
+                    }
+                }
+                .frame(maxHeight: .infinity)
+                PanelTabBar(tab: $tab)
+            }
+        }
+    }
+}
+
+enum PanelTab: String, CaseIterable {
+    case drive, log, settings
+
+    var title: String { rawValue.capitalized }
+    var symbol: String {
+        switch self {
+        case .drive: return "steeringwheel"
+        case .log: return "text.alignleft"
+        case .settings: return "slider.horizontal.3"
+        }
+    }
+}
+
+private struct PanelHeader: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack {
+            FetherWordmark()
+            Spacer()
+            HStack(spacing: 8) {
+                StationMark(state: model.glow.mark, size: 12, color: model.glow.color)
+                Text(model.glow.title)
+                    .font(.fetherMono(.footnote, size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.porcelain)
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+private struct PanelTabBar: View {
+    @Binding var tab: PanelTab
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(PanelTab.allCases, id: \.self) { t in
+                let selected = t == tab
+                Button {
+                    tab = t
+                } label: {
+                    VStack(spacing: 5) {
+                        // Selection is a rule of ink above the item, not a color.
+                        (selected ? Theme.accent : Color.clear).frame(height: 2)
+                        Image(systemName: t.symbol)
+                            .font(.system(size: 18, weight: selected ? .semibold : .regular))
+                            .frame(height: 22)
+                        Text(t.title)
+                            .font(.fetherMono(.caption, size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(selected ? Theme.porcelain : Theme.porcelainDim)
+                    .frame(maxWidth: .infinity, minHeight: 54, alignment: .top)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+            }
+        }
+        .padding(.horizontal, 12)
+        .background(Theme.enamel.opacity(0.92).ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Theme.hairline.frame(height: 1) }
+    }
+}
+
+// MARK: Drive
+
+struct DriveTab: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        ScrollView {
+            VStack(spacing: 22) {
+                StateHeadline()
+                EnablePair()
+                VStack(spacing: 8) {
+                    SectionLabel("Mode")
+                    InkSegments(options: DriveMode.allCases.map { ($0, $0.title) }, selection: $model.mode, height: 52)
+                        .accessibilityLabel("Mode")
+                    if model.enabled {
+                        Text("Changing mode disables the robot.")
+                            .font(.fetherCaption).foregroundStyle(Theme.porcelainDim)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                VStack(spacing: 8) {
+                    SectionLabel("Robot")
+                    RobotReadout()
+                }
+                VStack(spacing: 8) {
+                    SectionLabel("Controller")
+                    ControllerReadout()
+                }
+            }
+            .padding(20)
+        }
+        .scrollIndicators(.hidden)
+    }
+}
+
+private struct StateHeadline: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 14) {
+            StationMark(state: model.glow.mark, size: 22, color: model.glow.color)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.glow.title.uppercased())
+                    .font(.fetherDisplay)
+                    .tracking(1.5)
+                    .foregroundStyle(model.glow.color)
+                Text(detail)
+                    .font(.fetherCaption)
+                    .foregroundStyle(Theme.porcelainDim)
+            }
+            Spacer()
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var detail: String {
+        switch model.glow {
+        case .offline: return "Not connected to \(model.host)"
+        case .connecting: return "Reaching \(model.host)…"
+        case .disabled: return "\(model.mode.title) ready"
+        case .pending: return "Waiting for the robot to confirm \(model.mode.title.lowercased())"
+        case .enabled: return "Running \(model.mode.title.lowercased())"
+        }
+    }
+}
+
+/// Driver Station style: ENABLE and DISABLE side by side. The one in effect is lit.
+private struct EnablePair: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: Theme.gap) {
+            key("ENABLE", lit: model.enabled, color: model.glow == .pending ? Theme.amber : Theme.green,
+                active: model.canEnable) { model.setEnabled(true) }
+                .accessibilityHint(model.canEnable ? "" : "Connect to the robot first")
+            key("DISABLE", lit: !model.enabled && model.connection.isConnected, color: Theme.scarlet,
+                active: true) { model.setEnabled(false) }
+        }
+        .frame(height: 96)
+    }
+
+    private func key(_ title: String, lit: Bool, color: Color, active: Bool,
+                     action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.fetherMono(.title3, size: 22, weight: .bold))
+                .tracking(2)
+                .foregroundStyle(lit ? Theme.onAccent : Theme.porcelain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(lit ? color : Theme.enamelRaised, in: RoundedRectangle(cornerRadius: Theme.radius))
+                .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(lit ? color : Theme.outline, lineWidth: 1.5))
+                .shadow(color: lit ? color.opacity(0.45) : .clear, radius: 16)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScale())
+        .disabled(!active)
+        .opacity(active ? 1 : 0.4)
+        .accessibilityAddTraits(lit ? .isSelected : [])
+        .animation(.snappy(duration: 0.2), value: lit)
+    }
+}
+
+private struct PressScale: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.snappy(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+private struct RobotReadout: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Plate {
+            ReadoutRow(label: "Link") {
+                Text(link).font(.fetherMono(.body, size: 15, weight: .medium)).foregroundStyle(Theme.porcelain)
+            }
+            Rule()
+            ReadoutRow(label: "Robot reports") {
+                Text(robot).font(.fetherMono(.body, size: 15, weight: .medium)).foregroundStyle(Theme.porcelain)
+            }
+            Rule()
+            ReadoutRow(label: "Battery") {
+                BatteryReadout(volts: model.robotBattery).font(.fetherMono(.body, size: 15, weight: .medium))
+            }
+            Rule()
+            ReadoutRow(label: "Host") {
+                Text(model.host).font(.fetherMono(.body, size: 15)).foregroundStyle(Theme.porcelainDim)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+        }
+    }
+
+    private var link: String {
+        switch model.connection {
+        case .disconnected: return "Offline"
+        case .connecting: return "Connecting"
+        case let .connected(rtt): return rtt.map { String(format: "Live · %.0f ms", max($0, 1)) } ?? "Live"
+        }
+    }
+
+    private var robot: String {
+        guard model.connection.isConnected else { return "--" }
+        return model.robotState.map { $0.rawValue.capitalized } ?? "Not reporting"
+    }
+}
+
+private struct ControllerReadout: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Plate {
+            if let pad = model.gamepads.active {
+                ReadoutRow(label: pad.category) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "gamecontroller.fill")
+                        Text(pad.name).lineLimit(1)
+                    }
+                    .font(.fetherMono(.body, size: 15, weight: .medium))
+                    .foregroundStyle(Theme.porcelain)
+                }
+                if let level = pad.batteryLevel, level > 0 {
+                    Rule()
+                    ReadoutRow(label: "Controller battery") {
+                        Text(pad.charging ? "Charging · \(Int(level * 100))%" : "\(Int(level * 100))%")
+                            .font(.fetherMono(.body, size: 15)).foregroundStyle(Theme.porcelain)
+                    }
+                }
+                Rule()
+                TimelineView(.animation) { _ in
+                    let snap = model.gamepads.snapshot(deadZone: model.deadZone)
+                    GamepadView(state: snap.map(PadState.init(snapshot:)) ?? PadState())
+                }
+                .aspectRatio(CanvasMap.canvas, contentMode: .fit)
+                .padding(14)
+                .accessibilityLabel("Live controller input")
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("No controller")
+                        .font(.fetherMono(.body, size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.porcelain)
+                    Text("Connect a Bluetooth or USB controller to drive from this screen. Rotate to landscape for touch controls.")
+                        .font(.fetherLabel)
+                        .foregroundStyle(Theme.porcelainDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+            }
+        }
+    }
+}
