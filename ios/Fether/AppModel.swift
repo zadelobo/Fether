@@ -188,6 +188,15 @@ final class AppModel {
     var deadZone: Double {
         didSet { UserDefaults.standard.set(deadZone, forKey: Keys.deadZone); pushInput() }
     }
+    /// Send Driver Station packets so the phone enables the robot itself. Off when a
+    /// team runs the official Driver Station alongside (it would be blocked anyway).
+    var actAsDriverStation: Bool {
+        didSet {
+            guard actAsDriverStation != oldValue else { return }
+            UserDefaults.standard.set(actAsDriverStation, forKey: Keys.actAsDS)
+            rebuildSession()
+        }
+    }
     /// Control-press haptics. Enable and disable always buzz.
     var hapticsOn: Bool {
         didSet { UserDefaults.standard.set(hapticsOn, forKey: Keys.haptics) }
@@ -241,6 +250,7 @@ final class AppModel {
         static let deadZone = "deadZone"
         static let haptics = "haptics"
         static let coachSeen = "coachSeen"
+        static let actAsDS = "actAsDriverStation"
     }
 
     init() {
@@ -250,6 +260,7 @@ final class AppModel {
         deadZone = defaults.object(forKey: Keys.deadZone) as? Double ?? 0.08
         hapticsOn = defaults.object(forKey: Keys.haptics) as? Bool ?? true
         coachSeen = defaults.bool(forKey: Keys.coachSeen)
+        actAsDriverStation = defaults.object(forKey: Keys.actAsDS) as? Bool ?? true
         gamepads.onInput = { [weak self] in self?.pushInput() }
     }
 
@@ -298,7 +309,8 @@ final class AppModel {
     private func makeSession() -> DriveSession {
         let name = driverName.trimmingCharacters(in: .whitespaces)
         let s = DriveSession(host: host.trimmingCharacters(in: .whitespaces),
-                             deviceName: name.isEmpty ? "iPhone" : name)
+                             deviceName: name.isEmpty ? "iPhone" : name,
+                             actAsDriverStation: actAsDriverStation)
         s.onStateChange = { [weak self] state in
             Task { @MainActor in self?.apply(state) }
         }

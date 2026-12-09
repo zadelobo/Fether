@@ -21,6 +21,10 @@ public final class DriveSession: @unchecked Sendable {
     public let input: InputBox
     /// Enable / mode request, published every tick. Forced disabled on every (re)connect.
     public let control: ControlBox
+    /// When set, also sends Driver Station control packets each tick, so the phone
+    /// enables WPILib and the motors itself (replacing the official Driver Station).
+    /// Enabled only goes out while this tick's NT4 publish succeeded.
+    public let driverStation: DriverStationLink?
 
     /// What the robot says it is doing; called on the client queue.
     public var onRobotState: (@Sendable (RobotState?) -> Void)?
@@ -48,10 +52,12 @@ public final class DriveSession: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     private var active = false
 
-    public init(client: NT4Client, input: InputBox = InputBox(), control: ControlBox = ControlBox()) {
+    public init(client: NT4Client, input: InputBox = InputBox(), control: ControlBox = ControlBox(),
+                driverStation: DriverStationLink? = nil) {
         self.client = client
         self.input = input
         self.control = control
+        self.driverStation = driverStation
         axesPub = client.addPublisher(name: Topic.axes, type: "double[]")
         buttonsPub = client.addPublisher(name: Topic.buttons, type: "boolean[]")
         heartbeatPub = client.addPublisher(name: Topic.heartbeat, type: "int")
@@ -78,10 +84,11 @@ public final class DriveSession: @unchecked Sendable {
         }
     }
 
-    public convenience init(host: String, deviceName: String,
+    public convenience init(host: String, deviceName: String, actAsDriverStation: Bool = false,
                             makeTransport: @escaping () -> NT4Transport = { URLSessionTransport() }) {
         let config = NT4Client.Configuration(host: host, clientName: "Fether-\(deviceName)")
-        self.init(client: NT4Client(configuration: config, makeTransport: makeTransport))
+        self.init(client: NT4Client(configuration: config, makeTransport: makeTransport),
+                  driverStation: actAsDriverStation ? DriverStationLink(host: host) : nil)
     }
 
     /// The last heartbeat value sent (for tests and diagnostics).
@@ -113,6 +120,7 @@ public final class DriveSession: @unchecked Sendable {
             control.disable()
             let zeros = input.current.zeroed
             publish(zeros)
+            driverStation?.stop(mode: control.current.mode)
             client.queue.asyncAfter(deadline: .now() + 0.1) { [self] in
                 client.stop()
                 client.queue.async { completion?() }
@@ -120,7 +128,10 @@ public final class DriveSession: @unchecked Sendable {
         }
     }
 
-    public func setHost(_ host: String) { client.setHost(host) }
+    public func setHost(_ host: String) {
+        client.setHost(host)
+        client.queue.async { [self] in driverStation?.setHost(host) }
+    }
 
     /// Holds output at zero until the input has been neutral once. Call when the
     /// input device changes (controller swapped, touch/gamepad switch) so a held
@@ -149,9 +160,11 @@ public final class DriveSession: @unchecked Sendable {
         if lastSource != snapshot.source {
             values.append((sourcePub.pubuid, .string(snapshot.source.rawValue)))
         }
-        if client.publishOnQueue(values) {
+        let published = client.publishOnQueue(values)
+        if published {
             heartbeat += 1
             lastSource = snapshot.source
         }
+        driverStation?.send(enabled: c.enabled && published, mode: c.mode)
     }
 }

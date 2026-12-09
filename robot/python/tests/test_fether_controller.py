@@ -11,6 +11,7 @@ class FakePhone:
     """Stands in for the phone, publishing on a private NT instance."""
 
     def __init__(self, inst: ntcore.NetworkTableInstance) -> None:
+        self.inst = inst
         self.axes = inst.get_double_array_topic("/Fether/axes").publish()
         self.buttons = inst.get_boolean_array_topic("/Fether/buttons").publish()
         self.heartbeat = inst.get_integer_topic("/Fether/heartbeat").publish()
@@ -57,6 +58,10 @@ def send_and_wait(phone, clock, controller, axes, buttons, **kwargs):
     phone.send(axes, buttons, **kwargs)
     for _ in range(400):
         if controller.get_heartbeat() == phone.beat and controller.get_micros_since_heartbeat() == 0:
+            # The poll-time backstop can see the beat before the listener runs.
+            # Drain the listener too, or it fires later and stamps the beat with
+            # a clock the test has already moved on.
+            assert phone.inst.wait_for_listener_queue(1.0)
             return
         time.sleep(0.005)
     raise AssertionError("heartbeat never landed")
@@ -279,7 +284,7 @@ def test_battery_publishes_only_while_connected_at_most_twice_a_second(env):
     from fether.controller import BATTERY_PERIOD_MICROS
 
     inst, phone, clock, controller = env
-    volts = [12.345]
+    volts = [12.346]
     controller.set_battery_voltage_supplier(lambda: volts[0])
     battery = inst.get_double_topic("/Fether/robot/battery").subscribe(-1.0)
 
@@ -300,4 +305,37 @@ def test_battery_publishes_only_while_connected_at_most_twice_a_second(env):
     send_and_wait(phone, clock, controller, [0, 0, 0, 0], [])
     controller.is_connected()
     assert battery.get() == pytest.approx(11.2)
+    battery.close()
+
+
+def test_failing_battery_source_does_not_break_input(env):
+    inst, phone, clock, controller = env
+
+    def broken() -> float:
+        raise AttributeError("no such voltage API")
+
+    controller.set_battery_voltage_supplier(broken)
+    send_and_wait(phone, clock, controller, [0.0, -0.5, 0.0, 0.0], [True], enabled=True)
+    assert controller.get_left_y() == pytest.approx(-0.5)
+    assert controller.get_raw_button(1)
+    clock.now += 1_000_000
+    send_and_wait(phone, clock, controller, [0.0, -0.5, 0.0, 0.0], [True], enabled=True)
+    assert controller.get_left_y() == pytest.approx(-0.5)
+
+
+def test_default_battery_source_reads_wpilib():
+    # Guards the RobotPy 2027 snake_case name; the camelCase one does not exist.
+    pytest.importorskip("wpilib")
+    from fether.controller import _robot_battery_voltage
+
+    assert isinstance(_robot_battery_voltage(), float)
+
+
+def test_zero_battery_reading_is_not_published(env):
+    inst, phone, clock, controller = env
+    controller.set_battery_voltage_supplier(lambda: 0.0)
+    battery = inst.get_double_topic("/Fether/robot/battery").subscribe(-1.0)
+    send_and_wait(phone, clock, controller, [0, 0, 0, 0], [])
+    controller.is_connected()
+    assert battery.get() == -1.0
     battery.close()

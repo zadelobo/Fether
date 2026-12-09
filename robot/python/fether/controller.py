@@ -12,6 +12,8 @@ MAX_LOG_ENTRIES = 50
 _VALID_MODES = ("teleop", "auto")
 # robot/battery is republished at most this often.
 BATTERY_PERIOD_MICROS = 500_000
+# Readings below this are treated as "no battery sensor" and not published.
+MIN_REAL_BATTERY_VOLTS = 1.0
 
 LEFT_X, LEFT_Y, RIGHT_X, RIGHT_Y = range(4)
 
@@ -29,7 +31,7 @@ def _robot_battery_voltage() -> float:
     # Imported lazily so the module loads without wpilib (tests use ntcore only).
     import wpilib
 
-    return wpilib.RobotController.getBatteryVoltage()
+    return wpilib.RobotController.get_battery_voltage()
 
 
 class FetherController:
@@ -203,13 +205,24 @@ class FetherController:
             if connected and self._voltage is not None:
                 now = self._clock()
                 if self._last_battery_micros < 0 or now - self._last_battery_micros >= BATTERY_PERIOD_MICROS:
-                    self._battery_pub.set(round(self._voltage() * 100.0) / 100.0)
                     self._last_battery_micros = now
+                    try:
+                        volts = self._voltage()
+                        # Under 1 V means no sense hardware (the Pi 5 Systemcore
+                        # image reads 0): leave the topic unset so the app shows
+                        # "--" rather than a red 0.0 V.
+                        if volts >= MIN_REAL_BATTERY_VOLTS:
+                            self._battery_pub.set(round(volts * 100.0) / 100.0)
+                    except Exception as e:
+                        # A bad voltage source must never take down driver input:
+                        # every getter runs through here. Stop publishing instead.
+                        self._voltage = None
+                        self._log_locked("warn", f"battery voltage unavailable, not publishing it: {e!r}")
 
     def set_battery_voltage_supplier(self, supplier: Optional[Callable[[], float]]) -> None:
         """Replaces the reading published on ``<prefix>/robot/battery`` (for
         tests, or a robot that measures voltage elsewhere). Defaults to
-        ``wpilib.RobotController.getBatteryVoltage()``; None stops publishing."""
+        ``wpilib.RobotController.get_battery_voltage()``; None stops publishing."""
         with self._lock:
             self._voltage = supplier
             self._last_battery_micros = -1

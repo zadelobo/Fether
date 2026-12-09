@@ -80,6 +80,16 @@ struct SettingsTab: View {
                 }
 
                 VStack(spacing: 8) {
+                    SectionLabel("Robot enable")
+                    Plate {
+                        InkToggle(title: "Act as Driver Station", isOn: $model.actAsDriverStation)
+                    }
+                    note(model.actAsDriverStation
+                         ? "This phone enables the robot itself, so no Driver Station laptop is needed. Close the official Driver Station: a Systemcore listens to one at a time."
+                         : "The official Driver Station enables the robot. The phone's Enable only lets its sticks through.")
+                }
+
+                VStack(spacing: 8) {
                     SectionLabel("Gestures")
                     Button(tutorialQueued ? "Tutorial plays in landscape" : "Replay gesture tutorial") {
                         model.coachSeen = false
