@@ -32,7 +32,7 @@ What you need: a Systemcore robot running WPILib 2027 robot code (C++, Java or P
 - The **Log** tab: robot code's `phone.logInfo(...)` lines and the library's own events (phone connected, enabled, mode) show there. Log a reason from your robot code when something blocks driving; it is the fastest way to see what the robot thinks.
 - The official Driver Station is still connected: close it. The robot ignores a second Driver Station.
 - The robot state in the Drive tab stays "disabled" after ENABLE: is Act as Driver Station on? With it off, the official Driver Station must enable the robot.
-- Motors don't respond but the robot reports enabled: a CAN or vendor problem, not Fether. Check the robot's own logs (on community Raspberry Pi Systemcore images, make sure the CAN interface is up as classic CAN).
+- Motors don't respond but the robot reports enabled: a CAN or vendor problem, not Fether. Check the robot's own logs (on community Raspberry Pi Systemcore images with a CAN FD HAT, the bus may come up as CAN FD and go bus-off: put `can_s0=classic 1000000` in the robot's `/etc/can_bus_mode` and reboot).
 
 ## Repository layout
 
