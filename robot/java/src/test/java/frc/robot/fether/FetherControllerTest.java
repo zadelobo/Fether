@@ -22,10 +22,10 @@ class FetherControllerTest {
   private DoubleArrayPublisher axes;
   private BooleanArrayPublisher buttons;
   private IntegerPublisher heartbeat;
+  private IntegerPublisher povTopic;
   private StringPublisher source;
   private BooleanPublisher enabledTopic;
   private StringPublisher modeTopic;
-  private BooleanPublisher estopTopic;
   private StringSubscriber robotStateSub;
   private StringArraySubscriber robotLogSub;
   private long beat;
@@ -38,10 +38,10 @@ class FetherControllerTest {
     axes = inst.getDoubleArrayTopic("/Fether/axes").publish();
     buttons = inst.getBooleanArrayTopic("/Fether/buttons").publish();
     heartbeat = inst.getIntegerTopic("/Fether/heartbeat").publish();
+    povTopic = inst.getIntegerTopic("/Fether/pov").publish();
     source = inst.getStringTopic("/Fether/source").publish();
     enabledTopic = inst.getBooleanTopic("/Fether/enabled").publish();
     modeTopic = inst.getStringTopic("/Fether/mode").publish();
-    estopTopic = inst.getBooleanTopic("/Fether/estop").publish();
     robotStateSub = inst.getStringTopic("/Fether/robot/state").subscribe("");
     robotLogSub = inst.getStringArrayTopic("/Fether/robot/log").subscribe(new String[0]);
     controller =
@@ -56,7 +56,6 @@ class FetherControllerTest {
     robotLogSub.close();
     enabledTopic.close();
     modeTopic.close();
-    estopTopic.close();
     inst.close();
   }
 
@@ -214,36 +213,6 @@ class FetherControllerTest {
   }
 
   @Test
-  void estopLatchesAndOnlyClearsOnFreshFalse() throws InterruptedException {
-    enabledTopic.set(true);
-    beatAndWait();
-    assertFalse(controller.isEstopped());
-    assertTrue(controller.isEnabled());
-
-    estopTopic.set(true);
-    beatAndWait();
-    assertTrue(controller.isEstopped());
-    assertFalse(controller.isEnabled());
-
-    // Stale: the latch survives even though the phone is no longer fresh.
-    now.addAndGet(FetherController.DEFAULT_TIMEOUT_MICROS + 1);
-    assertFalse(controller.isConnected());
-    assertTrue(controller.isEstopped());
-
-    // Reconnects still reporting estop=true: stays latched.
-    estopTopic.set(true);
-    beatAndWait();
-    assertTrue(controller.isEstopped());
-    assertFalse(controller.isEnabled());
-
-    // Only a fresh, connected estop=false clears it.
-    estopTopic.set(false);
-    beatAndWait();
-    assertFalse(controller.isEstopped());
-    assertTrue(controller.isEnabled());
-  }
-
-  @Test
   void modeDrivesTeleopAndAutonomous() throws InterruptedException {
     enabledTopic.set(true);
     modeTopic.set("teleop");
@@ -302,16 +271,23 @@ class FetherControllerTest {
     beatAndWait();
     assertEquals("auto", robotStateSub.get());
 
-    estopTopic.set(true);
-    beatAndWait();
-    assertEquals("estop", robotStateSub.get());
-
-    estopTopic.set(false);
-    beatAndWait();
-    assertEquals("auto", robotStateSub.get());
-
     enabledTopic.set(false);
     beatAndWait();
     assertEquals("disabled", robotStateSub.get());
+  }
+
+  @Test
+  void povReadsThroughWhenEnabledAndRejectsBadAngles() throws InterruptedException {
+    enabledTopic.set(true);
+    povTopic.set(135);
+    sendAndWait(new double[] {0, 0, 0, 0}, new boolean[] {false});
+    assertEquals(135, controller.getPOV());
+    povTopic.set(100);
+    sendAndWait(new double[] {0, 0, 0, 0}, new boolean[] {false});
+    assertEquals(-1, controller.getPOV());
+    povTopic.set(90);
+    enabledTopic.set(false);
+    sendAndWait(new double[] {0, 0, 0, 0}, new boolean[] {false});
+    assertEquals(-1, controller.getPOV());
   }
 }

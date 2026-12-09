@@ -7,13 +7,14 @@ import FetherCore
 struct StickView: View {
     @Binding var value: CGPoint
     let label: String
+    var active = true
     let onEngage: () -> Void
 
     @State private var origin: CGPoint?
 
     var body: some View {
         GeometryReader { geo in
-            let radius = min(geo.size.width, geo.size.height) * 0.32
+            let radius = max(Theme.minTouch, min(geo.size.width, geo.size.height) * 0.32)
             let center = origin ?? CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
             ZStack {
                 RoundedRectangle(cornerRadius: 6)
@@ -31,8 +32,17 @@ struct StickView: View {
                 Text(label)
                     .font(.fetherMono(.caption, size: 12, weight: .semibold))
                     .foregroundStyle(Theme.porcelainDim)
-                    .position(x: 20, y: 20)
+                    .padding(Theme.gap)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                if !active {
+                    Text("Disabled")
+                        .font(.fetherCaption)
+                        .foregroundStyle(Theme.porcelainDim)
+                        .padding(Theme.gap)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                }
             }
+            .opacity(active ? 1 : 0.5)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .local)
@@ -55,11 +65,12 @@ struct StickView: View {
             )
         }
         .accessibilityLabel("\(label) stick")
+        .accessibilityValue(active ? "" : "Disabled")
     }
 }
 
 /// Center cluster, laid out like a controller: D-pad on the left, A/B/X/Y diamond on the
-/// right. Bumpers live in the top bar; any other layout buttons run in a row underneath.
+/// right. Bumpers sit in a row above; any other layout buttons run in a row underneath.
 /// Button N in the layout is robot button N.
 struct ButtonGrid: View {
     @Environment(AppModel.self) private var model
@@ -74,6 +85,7 @@ struct ButtonGrid: View {
             !Self.bumpers.contains($0.element.label) && !(hasFace && Self.face.contains($0.element.label))
         }
         VStack(spacing: Theme.gap) {
+            bumperRow(buttons)
             if hasFace {
                 GeometryReader { geo in
                     let side = min(geo.size.height, (geo.size.width - Theme.gap) / 2)
@@ -94,6 +106,22 @@ struct ButtonGrid: View {
                 .frame(height: hasFace ? 56 : nil)
                 .frame(maxHeight: hasFace ? nil : .infinity)
             }
+        }
+    }
+}
+
+extension ButtonGrid {
+    /// LB and RB across the top of the cluster, when the layout has them.
+    @ViewBuilder func bumperRow(_ buttons: [(offset: Int, element: ButtonSpec)]) -> some View {
+        let found = Self.bumpers.sorted().compactMap { label in buttons.first { $0.element.label == label } }
+        if !found.isEmpty {
+            HStack(spacing: Theme.gap) {
+                ForEach(found, id: \.element.id) { index, spec in
+                    PadButton(label: spec.label, number: index + 1, pressed: model.pressedButtons.contains(index),
+                              showsNumber: false) { model.setButton(index, pressed: $0) }
+                }
+            }
+            .frame(height: Theme.minTouch)
         }
     }
 }
@@ -121,9 +149,10 @@ struct FaceDiamond: View {
     }
 }
 
-/// D-pad, drawn to match. Not yet sent to the robot: the wire format has no D-pad.
+/// D-pad. Sent to the robot as a POV angle; adjacent directions held together make a diagonal.
 struct DPad: View {
-    @State private var held: String?
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Grid(horizontalSpacing: Theme.gap, verticalSpacing: Theme.gap) {
@@ -134,21 +163,25 @@ struct DPad: View {
     }
 
     private func arrow(_ name: String, _ symbol: String) -> some View {
-        let on = held == name
+        let on = model.dpadHeld.contains(name)
         return RoundedRectangle(cornerRadius: Theme.radius)
             .fill(on ? Theme.accent : Theme.enamelHigh)
             .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.hairline, lineWidth: 1))
             .overlay(Image(systemName: symbol).foregroundStyle(on ? Theme.onAccent : Theme.porcelain))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .scaleEffect(on ? 0.97 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.06), value: on)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { _ in held = name }
-                .onEnded { _ in held = nil })
+                .onChanged { _ in model.setDPad(name, pressed: true) }
+                .onEnded { _ in model.setDPad(name, pressed: false) })
             .accessibilityLabel("D-pad \(name)")
+            .accessibilityAddTraits(.isButton)
     }
 }
 
 struct PadButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let label: String
     let number: Int
     let pressed: Bool
@@ -169,9 +202,9 @@ struct PadButton: View {
                 }
                 .padding(4)
             )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: Theme.minTouch, maxWidth: .infinity, minHeight: Theme.minTouch, maxHeight: .infinity)
             .scaleEffect(pressed ? 0.97 : 1)
-            .animation(.easeOut(duration: 0.06), value: pressed)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.06), value: pressed)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -187,8 +220,34 @@ struct PadButton: View {
 /// the values being sent, so the driver can confirm the mapping.
 struct GamepadPanel: View {
     @Environment(AppModel.self) private var model
+    /// Raw axes and buttons. False shows the quiet driving state.
+    let verifying: Bool
+    let onVerify: () -> Void
 
     var body: some View {
+        if verifying { diagnostic } else { driving }
+    }
+
+    private var driving: some View {
+        VStack(spacing: Theme.gap) {
+            if let pad = model.gamepads.active {
+                Label(pad.name, systemImage: "gamecontroller.fill")
+                    .font(.fetherTitle).foregroundStyle(Theme.porcelain)
+                if let level = pad.batteryLevel, level > 0 {
+                    Text(pad.charging ? "Charging · \(Int(level * 100))%" : "Battery \(Int(level * 100))%")
+                        .font(.fetherLabel).foregroundStyle(Theme.porcelainDim)
+                }
+            }
+            Text("Driving with the controller")
+                .font(.fetherBody).foregroundStyle(Theme.porcelainDim)
+            Button("Verify mapping", action: onVerify)
+                .buttonStyle(FetherButtonStyle(fill: Theme.enamelHigh, ink: Theme.porcelain, stroke: Theme.hairline))
+                .frame(width: 200)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var diagnostic: some View {
         // Controller input does not flow through SwiftUI state, so redraw at display rate.
         TimelineView(.animation) { _ in
             panel(model.gamepads.snapshot(deadZone: model.layout.deadZone)
@@ -211,8 +270,9 @@ struct GamepadPanel: View {
                     AxisDot(x: snapshot.axes[0], y: snapshot.axes[1], label: "Left")
                     AxisDot(x: snapshot.axes[2], y: snapshot.axes[3], label: "Right")
                 }
-                Text("Axes 0–3: leftX, leftY, rightX, rightY (Y is negative when pushed forward)")
-                    .font(.fetherCaption).foregroundStyle(Theme.porcelainDim)
+                Text(snapshot.pov < 0 ? "D-pad (POV): released" : "D-pad (POV): \(snapshot.pov)°")
+                    .font(.fetherCaption.monospacedDigit())
+                    .foregroundStyle(snapshot.pov < 0 ? Theme.porcelainDim : Theme.accent)
             }
             let cols = Array(repeating: GridItem(.flexible(), spacing: 6), count: 3)
             LazyVGrid(columns: cols, spacing: 6) {

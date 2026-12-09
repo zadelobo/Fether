@@ -52,16 +52,14 @@ final class AppModel {
             pushControl()
         }
     }
-    /// What the phone is asking for. Never true while disconnected or e-stopped.
+    /// What the phone is asking for. Never true while disconnected.
     private(set) var enabled = false
-    /// Latched until the driver clears it. Survives reconnects, so the robot sees it on connect.
-    private(set) var estopped = false
     /// What the robot library reports it is honoring; nil until it reports (or if it has no Fether support).
     private(set) var robotState: RobotState?
     /// When the current connection became usable; drives the "robot not reporting" hint.
     private(set) var connectedSince: Date?
 
-    var canEnable: Bool { connection.isConnected && !estopped }
+    var canEnable: Bool { connection.isConnected }
 
     func setEnabled(_ on: Bool) {
         if on {
@@ -76,25 +74,8 @@ final class AppModel {
         pushControl()
     }
 
-    /// Always allowed, even offline: the latch is published on the next connect.
-    func emergencyStop() {
-        guard !estopped else { return }
-        estopped = true
-        enabled = false
-        logApp(.error, "E-STOP")
-        haptics.impactOccurred(intensity: 1)
-        pushControl()
-    }
-
-    func clearEstop() {
-        guard estopped else { return }
-        estopped = false
-        logApp(.warn, "E-stop cleared; robot stays disabled until you enable it")
-        pushControl()
-    }
-
     private func pushControl() {
-        session?.control.set(ControlState(mode: mode, enabled: enabled, estop: estopped))
+        session?.control.set(ControlState(mode: mode, enabled: enabled))
     }
 
     // MARK: Log
@@ -130,6 +111,8 @@ final class AppModel {
     var leftStick: CGPoint = .zero { didSet { pushInput() } }
     var rightStick: CGPoint = .zero { didSet { pushInput() } }
     private(set) var pressedButtons: Set<Int> = []
+    /// Touch D-pad directions currently held: "up", "right", "down", "left".
+    private(set) var dpadHeld: Set<String> = []
 
     private var session: DriveSession?
     private var isActive = false
@@ -248,8 +231,16 @@ final class AppModel {
 
     func stickEngaged() { haptics.impactOccurred(intensity: 0.6) }
 
+    func setDPad(_ direction: String, pressed: Bool) {
+        let changed = pressed ? dpadHeld.insert(direction).inserted : dpadHeld.remove(direction) != nil
+        guard changed else { return }
+        if pressed { haptics.impactOccurred() }
+        pushInput()
+    }
+
     private func resetTouch() {
         pressedButtons = []
+        dpadHeld = []
         leftStick = .zero
         rightStick = .zero
     }
@@ -273,7 +264,9 @@ final class AppModel {
         let lw = StickMath.toWPILib(x: l.x, up: l.y)
         let rw = StickMath.toWPILib(x: r.x, up: r.y)
         let buttons = layout.buttons.indices.map { pressedButtons.contains($0) }
-        session.input.set(InputSnapshot(axes: [lw.x, lw.y, rw.x, rw.y], buttons: buttons, source: .touch))
+        let pov = InputSnapshot.povAngle(up: dpadHeld.contains("up"), right: dpadHeld.contains("right"),
+                                         down: dpadHeld.contains("down"), left: dpadHeld.contains("left"))
+        session.input.set(InputSnapshot(axes: [lw.x, lw.y, rw.x, rw.y], buttons: buttons, pov: pov, source: .touch))
     }
 
     // MARK: Layout editing
@@ -281,6 +274,7 @@ final class AppModel {
     func selectLayout(_ id: UUID) {
         layoutDoc.selectedID = id
         pressedButtons = []
+        dpadHeld = []
         saveLayouts()
     }
 

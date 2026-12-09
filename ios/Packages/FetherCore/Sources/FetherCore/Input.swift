@@ -16,17 +16,39 @@ public struct InputSnapshot: Equatable, Sendable {
     public var axes: [Double]
     /// In layout order; at most `maxButtons`.
     public var buttons: [Bool]
+    /// D-pad as a WPILib POV angle: 0 up, 90 right, 180 down, 270 left, diagonals between; -1 released.
+    public var pov: Int
     public var source: InputSource
 
-    public init(axes: [Double] = [0, 0, 0, 0], buttons: [Bool] = [], source: InputSource = .touch) {
+    public init(axes: [Double] = [0, 0, 0, 0], buttons: [Bool] = [], pov: Int = -1,
+                source: InputSource = .touch) {
         self.axes = axes
         self.buttons = buttons
+        self.pov = pov
         self.source = source
         normalize()
     }
 
+    /// POV angle for held D-pad directions. Opposite directions cancel (like a real D-pad).
+    public static func povAngle(up: Bool, right: Bool, down: Bool, left: Bool) -> Int {
+        let v = (up == down) ? 0 : (up ? 1 : -1)   // +1 up
+        let h = (left == right) ? 0 : (right ? 1 : -1) // +1 right
+        switch (h, v) {
+        case (0, 1): return 0
+        case (1, 1): return 45
+        case (1, 0): return 90
+        case (1, -1): return 135
+        case (0, -1): return 180
+        case (-1, -1): return 225
+        case (-1, 0): return 270
+        case (-1, 1): return 315
+        default: return -1
+        }
+    }
+
     public static func zero(buttonCount: Int, source: InputSource) -> InputSnapshot {
-        InputSnapshot(axes: [0, 0, 0, 0], buttons: Array(repeating: false, count: buttonCount), source: source)
+        InputSnapshot(axes: [0, 0, 0, 0], buttons: Array(repeating: false, count: buttonCount),
+                      pov: -1, source: source)
     }
 
     /// Clamps axes, fixes the axis count, caps the button count. Non-finite values become 0.
@@ -34,11 +56,12 @@ public struct InputSnapshot: Equatable, Sendable {
         var a = Array(axes.prefix(Self.axisCount))
         while a.count < Self.axisCount { a.append(0) }
         axes = a.map { $0.isFinite ? min(1, max(-1, $0)) : 0 }
+        if pov < 0 || pov > 315 || pov % 45 != 0 { pov = -1 }
         if buttons.count > Self.maxButtons { buttons = Array(buttons.prefix(Self.maxButtons)) }
     }
 
     public var isNeutral: Bool {
-        axes.allSatisfy { $0 == 0 } && !buttons.contains(true)
+        axes.allSatisfy { $0 == 0 } && !buttons.contains(true) && pov == -1
     }
 
     public var zeroed: InputSnapshot { .zero(buttonCount: buttons.count, source: source) }

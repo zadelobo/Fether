@@ -5,11 +5,11 @@ public final class DriveSession: @unchecked Sendable {
     public enum Topic {
         public static let axes = "/Fether/axes"
         public static let buttons = "/Fether/buttons"
+        public static let pov = "/Fether/pov"
         public static let heartbeat = "/Fether/heartbeat"
         public static let source = "/Fether/source"
         public static let mode = "/Fether/mode"
         public static let enabled = "/Fether/enabled"
-        public static let estop = "/Fether/estop"
         public static let robotState = "/Fether/robot/state"
         public static let robotLog = "/Fether/robot/log"
     }
@@ -18,7 +18,7 @@ public final class DriveSession: @unchecked Sendable {
 
     public let client: NT4Client
     public let input: InputBox
-    /// Enable / mode / e-stop request, published every tick. Forced disabled on every (re)connect.
+    /// Enable / mode request, published every tick. Forced disabled on every (re)connect.
     public let control: ControlBox
 
     /// What the robot says it is doing; called on the client queue.
@@ -34,11 +34,11 @@ public final class DriveSession: @unchecked Sendable {
 
     private let axesPub: NT4Client.Publisher
     private let buttonsPub: NT4Client.Publisher
+    private let povPub: NT4Client.Publisher
     private let heartbeatPub: NT4Client.Publisher
     private let sourcePub: NT4Client.Publisher
     private let modePub: NT4Client.Publisher
     private let enabledPub: NT4Client.Publisher
-    private let estopPub: NT4Client.Publisher
     private var heartbeat: Int64 = 0
     private var latch = NeutralLatch()
     private var lastSource: InputSource?
@@ -55,7 +55,7 @@ public final class DriveSession: @unchecked Sendable {
         sourcePub = client.addPublisher(name: Topic.source, type: "string")
         modePub = client.addPublisher(name: Topic.mode, type: "string")
         enabledPub = client.addPublisher(name: Topic.enabled, type: "boolean")
-        estopPub = client.addPublisher(name: Topic.estop, type: "boolean")
+        povPub = client.addPublisher(name: Topic.pov, type: "int")
         client.addSubscription(topics: [Topic.robotState, Topic.robotLog])
         client.onReady = { [weak self] in
             // New connection: start from zeros, disabled, and resend the source string.
@@ -132,14 +132,14 @@ public final class DriveSession: @unchecked Sendable {
 
     private func publish(_ snapshot: InputSnapshot) {
         dispatchPrecondition(condition: .onQueue(client.queue))
-        let c = control.current // one read, so mode/enabled/estop are consistent
+        let c = control.current // one read, so mode/enabled are consistent
         var values: [(pubuid: Int, value: NT4Value)] = [
             (axesPub.pubuid, .doubleArray(snapshot.axes)),
             (buttonsPub.pubuid, .booleanArray(snapshot.buttons)),
+            (povPub.pubuid, .int(Int64(snapshot.pov))),
             (heartbeatPub.pubuid, .int(heartbeat + 1)),
             (modePub.pubuid, .string(c.mode.rawValue)),
             (enabledPub.pubuid, .boolean(c.enabled)),
-            (estopPub.pubuid, .boolean(c.estop)),
         ]
         if lastSource != snapshot.source {
             values.append((sourcePub.pubuid, .string(snapshot.source.rawValue)))

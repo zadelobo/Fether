@@ -43,7 +43,6 @@ class MyRobot(wpilib.TimedRobot):
 
         self.phone.button(2).on_true(commands2.cmd.run_once(lambda: self.phone.log_info("button 2 pressed")).ignoring_disable(True))
         self.phone.connected().on_false(commands2.cmd.print_("Phone input lost: outputs zeroed").ignoring_disable(True))
-        self.phone.estopped().on_true(commands2.cmd.run_once(lambda: self.phone.log_error("e-stop! outputs zeroed")).ignoring_disable(True))
 
         # Demo autonomous: drive forward at 0.3 for 2 s, then stop, for as long
         # as the phone requests autonomous mode.

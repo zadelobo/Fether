@@ -97,7 +97,9 @@ final class GamepadManager {
             g.leftTrigger.value > 0.5,
             g.rightTrigger.value > 0.5,
         ]
-        return InputSnapshot(axes: [lw.x, lw.y, rw.x, rw.y], buttons: buttons, source: .gamepad)
+        let pov = InputSnapshot.povAngle(up: g.dpad.up.isPressed, right: g.dpad.right.isPressed,
+                                         down: g.dpad.down.isPressed, left: g.dpad.left.isPressed)
+        return InputSnapshot(axes: [lw.x, lw.y, rw.x, rw.y], buttons: buttons, pov: pov, source: .gamepad)
     }
 
     private static func info(_ c: GCController) -> ControllerInfo {

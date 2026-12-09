@@ -31,17 +31,15 @@ import org.wpilib.networktables.StringSubscriber;
  * pushed forward, matching {@code XboxController.getLeftY()}. Buttons are numbered from 1 like
  * {@code GenericHID.getRawButton()}.
  *
- * <p>Enable / mode / e-stop: the real WPILib Driver Station cannot enable the robot in this
- * setup (the Systemcore DS protocol is not public), so the phone drives those decisions instead.
- * {@link #isEnabled()} requires a connected, fresh phone with its enabled topic true and no
- * latched e-stop; {@link #isEstopped()} latches true the instant a fresh e-stop is observed and
- * only clears on a fresh, connected e-stop-false (a stale or disconnected phone cannot clear it).
+ * <p>Enable / mode: the real WPILib Driver Station cannot enable the robot in this setup (the
+ * Systemcore DS protocol is not public), so the phone drives those decisions instead. {@link
+ * #isEnabled()} is true only while the phone is connected, fresh, and its enabled topic is true.
  * {@link #getRawAxis(int)} and {@link #getRawButton(int)} read zero/false unless {@link
  * #isEnabled()}. {@link #getMode()} / {@link #isTeleop()} / {@link #isAutonomous()} reflect the
  * phone's requested mode. The robot's current honored state is echoed back to the phone on
  * {@code <prefix>/robot/state}, and {@link #logDebug}/{@link #logInfo}/{@link #logWarn}/{@link
  * #logError} append to a 50-entry ring buffer republished on {@code <prefix>/robot/log}; the
- * library itself logs connect/disconnect, enable/disable, mode changes and e-stop transitions.
+ * library itself logs connect/disconnect, enable/disable, and mode changes.
  */
 public class FetherController implements AutoCloseable {
   public static final int AXIS_COUNT = 4;
@@ -73,11 +71,11 @@ public class FetherController implements AutoCloseable {
 
   private final DoubleArraySubscriber axes;
   private final BooleanArraySubscriber buttons;
+  private final IntegerSubscriber pov;
   private final IntegerSubscriber heartbeat;
   private final StringSubscriber source;
   private final BooleanSubscriber enabledSub;
   private final StringSubscriber modeSub;
-  private final BooleanSubscriber estopSub;
   private final StringPublisher robotStatePub;
   private final StringArrayPublisher robotLogPub;
   private final NetworkTableListener listener;
@@ -90,7 +88,6 @@ public class FetherController implements AutoCloseable {
   // this, so the NT listener thread and robot-code callers never race.
   private boolean connected;
   private boolean enabled;
-  private boolean estopLatched;
   private String mode = "";
   private boolean prevConnected;
   private boolean prevEnabled;
@@ -119,13 +116,13 @@ public class FetherController implements AutoCloseable {
     this.clockMicros = clockMicros != null ? clockMicros : () -> NetworkTablesJNI.now() / 1000;
     axes = inst.getDoubleArrayTopic(prefix + "/axes").subscribe(new double[0]);
     buttons = inst.getBooleanArrayTopic(prefix + "/buttons").subscribe(new boolean[0]);
+    pov = inst.getIntegerTopic(prefix + "/pov").subscribe(-1);
     heartbeat =
         inst.getIntegerTopic(prefix + "/heartbeat")
             .subscribe(0, PubSubOption.periodic(0.01), PubSubOption.KEEP_DUPLICATES);
     source = inst.getStringTopic(prefix + "/source").subscribe("");
     enabledSub = inst.getBooleanTopic(prefix + "/enabled").subscribe(false);
     modeSub = inst.getStringTopic(prefix + "/mode").subscribe("");
-    estopSub = inst.getBooleanTopic(prefix + "/estop").subscribe(false);
     robotStatePub = inst.getStringTopic(prefix + "/robot/state").publish();
     robotLogPub = inst.getStringArrayTopic(prefix + "/robot/log").publish();
     // Stamp each heartbeat with robot-side receive time on the listener thread. Guarded the same
@@ -165,21 +162,12 @@ public class FetherController implements AutoCloseable {
   }
 
   /**
-   * True while the phone is connected and fresh, its enabled topic is true, and e-stop is not
-   * latched. Missing or stale inputs are treated as not enabled (safe default).
+   * True only while the phone is connected, fresh, and its enabled topic is true. Missing or
+   * stale inputs are treated as not enabled (safe default).
    */
   public boolean isEnabled() {
     evaluateState();
     return enabled;
-  }
-
-  /**
-   * True once a fresh, connected e-stop has been observed; stays true through staleness or
-   * disconnection and only clears on a fresh, connected e-stop-false (or a robot reboot).
-   */
-  public boolean isEstopped() {
-    evaluateState();
-    return estopLatched;
   }
 
   /** The phone's requested mode, "teleop" or "auto"; "" if disconnected or unrecognized. */
@@ -219,6 +207,18 @@ public class FetherController implements AutoCloseable {
     }
     boolean[] values = buttons.get();
     return button - 1 < values.length && values[button - 1];
+  }
+
+  /**
+   * D-pad as a WPILib POV angle: 0 up, 90 right, 180 down, 270 left, diagonals in between. -1 when
+   * released or not {@link #isEnabled()}.
+   */
+  public int getPOV() {
+    if (!isEnabled()) {
+      return -1;
+    }
+    long v = pov.get();
+    return (v < 0 || v > 315 || v % 45 != 0) ? -1 : (int) v;
   }
 
   public double getLeftX() {
@@ -293,10 +293,7 @@ public class FetherController implements AutoCloseable {
   }
 
   /** What the robot currently honors, for {@code <prefix>/robot/state}. */
-  private static String computeRobotState(boolean enabledNow, boolean estopped, String modeNow) {
-    if (estopped) {
-      return "estop";
-    }
+  private static String computeRobotState(boolean enabledNow, String modeNow) {
     if (!enabledNow) {
       return "disabled";
     }
@@ -310,11 +307,10 @@ public class FetherController implements AutoCloseable {
   }
 
   /**
-   * Recomputes connected/enabled/mode/e-stop from the current topic values, applies the e-stop
-   * latch, logs each transition once, and republishes {@code <prefix>/robot/state} on change.
-   * Idempotent: called from the heartbeat listener (push) and from every public getter below
-   * (poll-time backstop), so a transition to stale is always caught even if robot code never
-   * calls {@link #isConnected()} directly.
+   * Recomputes connected/enabled/mode from the current topic values, logs each transition once,
+   * and republishes {@code <prefix>/robot/state} on change. Idempotent: called from the heartbeat
+   * listener (push) and from every public getter below (poll-time backstop), so a transition to
+   * stale is always caught even if robot code never calls {@link #isConnected()} directly.
    */
   private synchronized void evaluateState() {
     boolean connectedNow = computeConnectedRaw();
@@ -328,20 +324,7 @@ public class FetherController implements AutoCloseable {
       prevConnected = connectedNow;
     }
 
-    // Only a fresh, connected report can set or clear the latch; stale/disconnected holds it.
-    if (connectedNow) {
-      boolean estopRawNow = estopSub.get(false);
-      if (estopRawNow && !estopLatched) {
-        estopLatched = true;
-        log(LogLevel.ERROR, "estop latched");
-      } else if (!estopRawNow && estopLatched) {
-        estopLatched = false;
-        log(LogLevel.INFO, "estop cleared");
-      }
-    }
-
-    boolean enabledRawNow = connectedNow && enabledSub.get(false);
-    boolean enabledNow = enabledRawNow && !estopLatched;
+    boolean enabledNow = connectedNow && enabledSub.get(false);
     if (enabledNow != prevEnabled) {
       log(LogLevel.INFO, enabledNow ? "enabled" : "disabled");
       prevEnabled = enabledNow;
@@ -359,7 +342,7 @@ public class FetherController implements AutoCloseable {
     enabled = enabledNow;
     mode = modeNow;
 
-    String state = computeRobotState(enabledNow, estopLatched, modeNow);
+    String state = computeRobotState(enabledNow, modeNow);
     if (!state.equals(lastPublishedState)) {
       robotStatePub.set(state);
       lastPublishedState = state;
@@ -371,11 +354,11 @@ public class FetherController implements AutoCloseable {
     listener.close();
     axes.close();
     buttons.close();
+    pov.close();
     heartbeat.close();
     source.close();
     enabledSub.close();
     modeSub.close();
-    estopSub.close();
     robotStatePub.close();
     robotLogPub.close();
   }

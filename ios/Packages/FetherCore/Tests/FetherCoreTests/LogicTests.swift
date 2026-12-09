@@ -47,6 +47,31 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(s.buttons.count, 12)
     }
 
+    func testPOVAngles() {
+        func a(_ u: Bool, _ r: Bool, _ d: Bool, _ l: Bool) -> Int {
+            InputSnapshot.povAngle(up: u, right: r, down: d, left: l)
+        }
+        XCTAssertEqual(a(false, false, false, false), -1)
+        XCTAssertEqual(a(true, false, false, false), 0)
+        XCTAssertEqual(a(true, true, false, false), 45)
+        XCTAssertEqual(a(false, true, false, false), 90)
+        XCTAssertEqual(a(false, true, true, false), 135)
+        XCTAssertEqual(a(false, false, true, false), 180)
+        XCTAssertEqual(a(false, false, true, true), 225)
+        XCTAssertEqual(a(false, false, false, true), 270)
+        XCTAssertEqual(a(true, false, false, true), 315)
+        XCTAssertEqual(a(true, false, true, false), -1, "opposites cancel")
+        XCTAssertEqual(a(true, true, false, true), 0, "left+right cancel, up remains")
+    }
+
+    func testPOVNormalizesAndCountsAsInput() {
+        XCTAssertEqual(InputSnapshot(pov: 100).pov, -1)
+        XCTAssertEqual(InputSnapshot(pov: 360).pov, -1)
+        XCTAssertEqual(InputSnapshot(pov: 135).pov, 135)
+        XCTAssertFalse(InputSnapshot(pov: 90).isNeutral)
+        XCTAssertEqual(InputSnapshot(pov: 90).zeroed.pov, -1)
+    }
+
     func testNeutralLatchHoldsUntilInputReleased() {
         var latch = NeutralLatch()
         let held = InputSnapshot(axes: [0, -1, 0, 0], buttons: [true, false])
@@ -107,11 +132,10 @@ final class LogicTests: XCTestCase {
         XCTAssertTrue(book.exportText(minLevel: .error).isEmpty)
     }
 
-    func testControlStateNeverEnabledWhileEstopped() {
-        XCTAssertFalse(ControlState(mode: .teleop, enabled: true, estop: true).enabled)
+    func testControlBoxDisableKeepsMode() {
         let box = ControlBox(ControlState(mode: .auto, enabled: true))
         box.disable()
-        XCTAssertEqual(box.current, ControlState(mode: .auto, enabled: false, estop: false))
+        XCTAssertEqual(box.current, ControlState(mode: .auto, enabled: false))
     }
 
     func testNT4ValueDecodesAllTypes() {

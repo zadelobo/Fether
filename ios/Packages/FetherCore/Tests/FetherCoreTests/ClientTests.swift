@@ -93,7 +93,7 @@ final class ClientTests: XCTestCase {
         let names = pubs.filter { $0["method"] as? String == "publish" }
             .compactMap { ($0["params"] as? [String: Any])?["name"] as? String }
         XCTAssertEqual(names, ["/Fether/axes", "/Fether/buttons", "/Fether/heartbeat", "/Fether/source",
-                               "/Fether/mode", "/Fether/enabled", "/Fether/estop"])
+                               "/Fether/mode", "/Fether/enabled", "/Fether/pov"])
         let subs = pubs.filter { $0["method"] as? String == "subscribe" }
         XCTAssertEqual(subs.count, 1)
         XCTAssertEqual(t.binaries.first.flatMap { try? NT4Wire.decodeBinaryFrame($0) }?.first?.id, -1,
@@ -152,7 +152,7 @@ final class ClientTests: XCTestCase {
         s.suspend()
     }
 
-    // Publisher ids: 5 mode, 6 enabled, 7 estop.
+    // Publisher ids: 5 mode, 6 enabled.
     func testPublishesControlStateAndForcesDisabledOnReconnect() throws {
         let f = Factory()
         let s = makeSession(f)
@@ -165,10 +165,6 @@ final class ClientTests: XCTestCase {
 
         s.control.set(ControlState(mode: .auto, enabled: true))
         waitUntil { f.last!.valueMessages.contains { $0.id == 6 && $0.value == .bool(true) } }
-
-        s.control.set(ControlState(mode: .auto, enabled: true, estop: true))
-        waitUntil { f.last!.valueMessages.contains { $0.id == 7 && $0.value == .bool(true) } }
-        XCTAssertEqual(f.last!.valueMessages.last { $0.id == 6 }?.value, .bool(false), "estop forces disabled")
 
         s.control.set(ControlState(mode: .auto, enabled: true))
         let first = f.last!

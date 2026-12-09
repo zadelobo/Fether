@@ -8,22 +8,14 @@ public enum DriveMode: String, CaseIterable, Codable, Sendable {
     public var title: String { self == .teleop ? "Teleop" : "Auto" }
 }
 
-/// Enable / mode / e-stop request published to the robot every tick.
+/// Enable / mode request published to the robot every tick.
 public struct ControlState: Equatable, Sendable {
     public var mode: DriveMode
     public var enabled: Bool
-    public var estop: Bool
 
-    public init(mode: DriveMode = .teleop, enabled: Bool = false, estop: Bool = false) {
+    public init(mode: DriveMode = .teleop, enabled: Bool = false) {
         self.mode = mode
         self.enabled = enabled
-        self.estop = estop
-        normalize()
-    }
-
-    /// An e-stopped robot is never enabled.
-    public mutating func normalize() {
-        if estop { enabled = false }
     }
 }
 
@@ -40,12 +32,10 @@ public final class ControlBox: @unchecked Sendable {
     }
 
     public func set(_ v: ControlState) {
-        var v = v
-        v.normalize()
         lock.lock(); value = v; lock.unlock()
     }
 
-    /// Forces enabled off, keeping mode and e-stop. Used on every (re)connect and on suspend,
+    /// Forces enabled off, keeping mode. Used on every (re)connect and on suspend,
     /// so a robot is never left enabled by a phone that is not talking to it.
     public func disable() {
         lock.lock(); value.enabled = false; lock.unlock()
