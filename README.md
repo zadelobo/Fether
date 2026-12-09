@@ -15,7 +15,7 @@ iPhone (Fether app) ──NT4 / WebSocket :5810──▶ Systemcore robot code �
 | Path | What it is |
 | --- | --- |
 | `ios/` | iPhone app (SwiftUI, iOS 17+). `project.yml` generates the Xcode project |
-| `ios/Packages/FetherCore/` | Swift package: NT4 client, MessagePack codec, input model, layouts. No UIKit, so it builds and tests on macOS and Linux |
+| `ios/Packages/FetherCore/` | Swift package: NT4 client, MessagePack codec, input model. No UIKit, so it builds and tests on macOS and Linux |
 | `ios/Packages/FetherCore/Sources/fether-cli/` | Headless stand-in for the phone: publishes a scripted input pattern, for testing robot code without an iPhone |
 | `robot/cpp/` | `FetherController` / `CommandFetherController` for C++ plus an example robot project (WPILib 2027.0.0-alpha-8) |
 | `robot/java/` | The same for Java |
@@ -29,7 +29,7 @@ The app publishes four topics at 50 Hz. Robot code never needs to read them dire
 | Topic | NT type | Content |
 | --- | --- | --- |
 | `/Fether/axes` | `double[]` | `[leftX, leftY, rightX, rightY]`, each -1 to 1. Y is negative when pushed forward, like `XboxController.getLeftY()` |
-| `/Fether/buttons` | `boolean[]` | Up to 12, in layout order. Element 0 is button 1 |
+| `/Fether/buttons` | `boolean[]` | 12, in a fixed Xbox order for touch and game controllers alike: A, B, X, Y, L1/LB, R1/RB, Back, Start, L3, R3, L2/LT, R2/RT. Element 0 is button 1. The touch pad has no Back, Start, L3 or R3 and sends them false |
 | `/Fether/pov` | `int` | D-pad as a WPILib POV angle: 0 up, 90 right, 180 down, 270 left, diagonals 45/135/225/315, -1 released. Read it with `getPOV()` (`get_pov()` in Python) or the `POVUp/Right/Down/Left` triggers on the command controller. A robot library that predates this topic ignores it |
 | `/Fether/heartbeat` | `int` | Increments on every publish |
 | `/Fether/source` | `string` | `touch` or `gamepad` |
@@ -42,6 +42,7 @@ The robot library publishes two topics back, which the app reads:
 | --- | --- | --- |
 | `/Fether/robot/state` | `string` | `disabled`, `teleop` or `auto`: what the robot is honoring right now |
 | `/Fether/robot/log` | `string[]` | Newest 50 log lines, oldest first, each `<seq>\t<level>\t<text>` with level `debug`, `info`, `warn` or `error` |
+| `/Fether/robot/battery` | `double` | Battery volts from `RobotController.getBatteryVoltage()`, rounded to 0.01 and republished at most twice a second while a phone is connected. Override with `setBatteryVoltageSupplier` (`SetBatteryVoltageSource` in C++, `set_battery_voltage_supplier` in Python). The app shows `--` when a robot library doesn't publish it |
 
 The phone appears in NT viewers as `Fether-<driver name>`.
 
@@ -141,22 +142,29 @@ Join the robot's Wi-Fi, then pick a preset in Settings:
 
 iOS asks for Local Network permission on first connect. If you decline, nothing connects: re-enable it under Settings › Privacy & Security › Local Network. The app shows a hint after 6 s of failed attempts. The status pill shows the round-trip time once connected.
 
-### Enable, mode and the log
+### Two orientations
 
-A control bar sits under the status row:
+Hold the phone **sideways for the controller** and **upright for the panel**. Rotating never changes enable state.
 
-- **Teleop / Auto** picks the mode. Changing it while enabled disables the robot; press Enable again.
-- **ENABLE / DISABLE** turns driver input on or off. It is only available while connected. Losing the connection, a reconnect, locking the phone, switching apps, or a mode change all drop back to disabled.
-- The status chip shows what the robot reports. "Robot not reporting: update robot code" means it is not running the updated `fether` library; "Robot ignoring enable" means it reports `disabled` while you asked for enable.
-- **Log** opens the robot log: lines from `phone.logInfo(...)` and the library's own events (phone connected or lost, enabled, mode), plus the app's events. Options: minimum level, show or hide app events, pause, clear, auto-scroll, wrap, and Share to export as text.
+**Controller (landscape).** A fixed gamepad: D-pad, L1/L2 and R1/R2, two stick pads and A/B/X/Y. A stick's neutral point is wherever your thumb lands in its pad, and it springs back to zero on release. The bottom-left corner shows the link, round-trip time and robot battery. The bottom-right corner shows the mode (TELEOP or AUTO) and a controller icon when a game controller is driving.
 
-### Touch controls
+- **Enable:** put three fingers down anywhere and swipe up. The green glow rises with your fingers and commits at about half the screen height. Lifting early cancels.
+- **Disable:** touch the screen with three fingers. It disables the moment the third finger lands.
+- The screen edge glows with the state: **blue** no link (pulsing while connecting), **red** connected and disabled, **amber** enable requested but the robot hasn't confirmed, **green** enabled. The status text and mark say the same thing, so color is never the only cue.
+- Enable is a rising double tap and disable is one heavy thud, so you can feel which happened without looking.
+- A tutorial shows the gestures the first time; replay it from Settings.
 
-Landscape only. Two floating sticks (the base appears where your thumb lands) spring to zero on release. Up to 12 buttons sit in a configurable grid; each layout sets its name, columns, button labels and order, and stick dead zone, and is saved on the phone as JSON. Buttons give a light haptic tap.
+**Panel (portrait).** Three tabs:
+
+- **Drive:** ENABLE and DISABLE side by side (the one in effect is lit), Teleop / Auto, what the robot reports, link, battery and host, and the connected game controller with a live view of its input. Changing mode while enabled disables the robot; enable again.
+- **Log:** lines from `phone.logInfo(...)` and the library's own events (phone connected or lost, enabled, mode), plus the app's events. Minimum level, app events on or off, wrap, pause, clear and Share.
+- **Settings:** host presets or a custom address, driver name, stick dead zone, control-press haptics, replay the gesture tutorial, and version info.
+
+In portrait the touch pad isn't on screen, so touch input reads neutral; a game controller still drives. Losing the connection, a reconnect, locking the phone, switching apps, or a mode change all drop back to disabled.
 
 ### Game controllers (USB and Bluetooth)
 
-Plug a controller into the iPhone's USB-C port (or Lightning through Apple's Lightning to USB 3 Camera Adapter), or pair it over Bluetooth. iOS recognizes these over either link: Xbox Wireless/Series, PlayStation DualSense and DualShock 4, Nintendo Switch Pro, and MFi controllers. When one connects, the touch sticks give way to a live view of the values being sent. A Settings toggle keeps the touch controls instead.
+Plug a controller into the iPhone's USB-C port (or Lightning through Apple's Lightning to USB 3 Camera Adapter), or pair it over Bluetooth. iOS recognizes these over either link: Xbox Wireless/Series, PlayStation DualSense and DualShock 4, Nintendo Switch Pro, and MFi controllers. A connected controller always drives: the on-screen pad becomes a live mirror of it, and touch comes back when it disconnects.
 
 iOS gives apps no raw USB HID access, so a generic USB gamepad that iOS itself does not recognize (most DirectInput or "PC" pads) cannot be used by this or any App Store app. With several controllers connected, the one touched last drives.
 
@@ -198,11 +206,11 @@ cd ios/Packages/FetherCore && swift build && swift test
 
 | Component | How it was verified |
 | --- | --- |
-| FetherCore (NT4, MessagePack, time sync, reconnect, neutral latch, layouts) | 29 unit tests (including enable on the wire and robot log decoding), including the NT4 spec's example frame; live against ntcore 2026.2.2 (Python) and the 2027.0.0-alpha-8 C++, Java and Python robot servers: NT4 4.1 negotiated, 50.0 Hz, 22 ms worst gap |
+| FetherCore (NT4, MessagePack, time sync, reconnect, neutral latch) | 28 unit tests (including enable on the wire, robot log and battery decoding), including the NT4 spec's example frame; live against ntcore 2026.2.2 (Python) and the 2027.0.0-alpha-8 C++, Java and Python robot servers: NT4 4.1 negotiated, 50.0 Hz, 22 ms worst gap |
 | C++ / Java / Python robot libraries | 7 / 6 / 6 tests against real alpha-8 ntcore, including a real-clock watchdog test; C++ also cross-compiled for Systemcore |
 | End to end (each language) | Robot sim + `fether-cli`: connected within one loop; killing the client zeroes the robot 250-260 ms later |
-| Enable / mode / log (robot side) | C++ 12 test cases and Java 13 tests pass after the e-stop removal. The Python tests were edited but not run (no `ntcore` in this environment). The earlier live runs (Python example in WPILib sim driven by `fether-cli`) predate the removal and should be repeated |
-| iOS app (`ios/Fether/`) | Compiles for the iOS Simulator with Xcode 27 (`xcodebuild`). **The UI has not been run or tapped through yet** (control bar, log view, status chip). The same Swift client was exercised end to end through `fether-cli` |
+| Enable / mode / log / battery (robot side) | C++ 13 test cases and Java 14 tests pass, including battery publishing. The Python tests were edited but not run (no `ntcore` in this environment). The earlier live runs (Python example in WPILib sim driven by `fether-cli`) predate the removal and should be repeated |
+| iOS app (`ios/Fether/`) | Builds for the Simulator and an iPhone 16 Pro. Screenshots checked on iPhone SE (Simulator): portrait panel; landscape controller in coach, disabled and enabled states. Installed and launched on a physical iPhone. **Not yet verified by hand:** the three-finger gestures, haptics, real rotation, the gamepad mirror, and a live robot connection |
 | Systemcore hardware | Not yet tested (milestone 5) |
 
 Findings from building against 2027 alpha-8 that affect any NT code: `wpi::nt::Now()`, `NetworkTablesJNI.now()` and `ntcore._now()` count **nanoseconds** (microseconds through 2026); and in a Java test JVM, NT listeners stop firing on instances created after another instance is closed (hence the watchdog's poll-time backstop).

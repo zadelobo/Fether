@@ -4,10 +4,12 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.EnumSet;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.DoubleSupplier;
 import java.util.function.LongSupplier;
 import org.wpilib.networktables.BooleanArraySubscriber;
 import org.wpilib.networktables.BooleanSubscriber;
 import org.wpilib.networktables.DoubleArraySubscriber;
+import org.wpilib.networktables.DoublePublisher;
 import org.wpilib.networktables.IntegerSubscriber;
 import org.wpilib.networktables.NetworkTableEvent;
 import org.wpilib.networktables.NetworkTableInstance;
@@ -17,6 +19,7 @@ import org.wpilib.networktables.PubSubOption;
 import org.wpilib.networktables.StringArrayPublisher;
 import org.wpilib.networktables.StringPublisher;
 import org.wpilib.networktables.StringSubscriber;
+import org.wpilib.system.RobotController;
 
 /**
  * Reads driver input that the Fether iPhone app publishes over NetworkTables, with the same
@@ -46,6 +49,8 @@ public class FetherController implements AutoCloseable {
   public static final int MAX_BUTTONS = 12;
   public static final long DEFAULT_TIMEOUT_MICROS = 250_000;
   public static final int LOG_RING_SIZE = 50;
+  /** {@code robot/battery} is republished at most this often. */
+  public static final long BATTERY_PERIOD_MICROS = 500_000;
 
   /** Severity of a {@code robot/log} entry. */
   public enum LogLevel {
@@ -78,6 +83,7 @@ public class FetherController implements AutoCloseable {
   private final StringSubscriber modeSub;
   private final StringPublisher robotStatePub;
   private final StringArrayPublisher robotLogPub;
+  private final DoublePublisher robotBatteryPub;
   private final NetworkTableListener listener;
   private final long timeoutMicros;
   private final LongSupplier clockMicros;
@@ -95,6 +101,8 @@ public class FetherController implements AutoCloseable {
   private String lastPublishedState;
   private final Deque<String> logRing = new ArrayDeque<>();
   private long logSeq;
+  private DoubleSupplier voltage = RobotController::getBatteryVoltage;
+  private long lastBatteryMicros = -1;
 
   /** Reads /Fether/* from the default NetworkTables instance. */
   public FetherController() {
@@ -125,6 +133,7 @@ public class FetherController implements AutoCloseable {
     modeSub = inst.getStringTopic(prefix + "/mode").subscribe("");
     robotStatePub = inst.getStringTopic(prefix + "/robot/state").publish();
     robotLogPub = inst.getStringArrayTopic(prefix + "/robot/log").publish();
+    robotBatteryPub = inst.getDoubleTopic(prefix + "/robot/battery").publish();
     // Stamp each heartbeat with robot-side receive time on the listener thread. Guarded the same
     // way as the poll-time backstop in getMicrosSinceHeartbeat(): a delayed/duplicate dispatch of
     // an already-seen beat must not re-stamp lastBeatMicros with a later clock reading, or a
@@ -288,6 +297,16 @@ public class FetherController implements AutoCloseable {
     return since >= 0 && since <= timeoutMicros;
   }
 
+  /**
+   * Replaces the battery reading published on {@code <prefix>/robot/battery} (for tests, or a robot
+   * that measures voltage elsewhere). Defaults to {@code RobotController.getBatteryVoltage()}; null
+   * stops publishing.
+   */
+  public synchronized void setBatteryVoltageSupplier(DoubleSupplier supplier) {
+    voltage = supplier;
+    lastBatteryMicros = -1;
+  }
+
   private static String normalizeMode(String raw) {
     return "teleop".equals(raw) || "auto".equals(raw) ? raw : "";
   }
@@ -347,6 +366,15 @@ public class FetherController implements AutoCloseable {
       robotStatePub.set(state);
       lastPublishedState = state;
     }
+
+    // Battery, for the phone's status corner: only while a phone listens, at most twice a second.
+    if (connectedNow && voltage != null) {
+      long now = clockMicros.getAsLong();
+      if (lastBatteryMicros < 0 || now - lastBatteryMicros >= BATTERY_PERIOD_MICROS) {
+        robotBatteryPub.set(Math.round(voltage.getAsDouble() * 100.0) / 100.0);
+        lastBatteryMicros = now;
+      }
+    }
   }
 
   @Override
@@ -361,5 +389,6 @@ public class FetherController implements AutoCloseable {
     modeSub.close();
     robotStatePub.close();
     robotLogPub.close();
+    robotBatteryPub.close();
   }
 }

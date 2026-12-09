@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.wpilib.networktables.BooleanArrayPublisher;
 import org.wpilib.networktables.BooleanPublisher;
 import org.wpilib.networktables.DoubleArrayPublisher;
+import org.wpilib.networktables.DoubleSubscriber;
 import org.wpilib.networktables.IntegerPublisher;
 import org.wpilib.networktables.NetworkTableInstance;
 import org.wpilib.networktables.StringArraySubscriber;
@@ -47,6 +48,8 @@ class FetherControllerTest {
     controller =
         new FetherController(
             inst, "/Fether", FetherController.DEFAULT_TIMEOUT_MICROS, now::get);
+    // Keep tests off the HAL; the battery test installs its own reading.
+    controller.setBatteryVoltageSupplier(() -> 12.5);
   }
 
   @AfterEach
@@ -173,6 +176,7 @@ class FetherControllerTest {
   void realClockConnectsThenGoesStale() throws InterruptedException {
     // Guards the clock units (NetworkTablesJNI.now() is nanoseconds in 2027).
     try (var real = new FetherController(inst, "/Fether", 250_000, null)) {
+      real.setBatteryVoltageSupplier(() -> 12.5);
       enabledTopic.set(true);
       axes.set(new double[] {0.5, 0, 0, 0});
       heartbeat.set(++beat);
@@ -289,5 +293,27 @@ class FetherControllerTest {
     enabledTopic.set(false);
     sendAndWait(new double[] {0, 0, 0, 0}, new boolean[] {false});
     assertEquals(-1, controller.getPOV());
+  }
+
+  @Test
+  void batteryPublishesOnlyWhileConnectedAtMostTwiceASecond() throws InterruptedException {
+    double[] volts = {12.345};
+    controller.setBatteryVoltageSupplier(() -> volts[0]);
+    try (DoubleSubscriber battery = inst.getDoubleTopic("/Fether/robot/battery").subscribe(-1)) {
+      controller.isConnected();
+      assertEquals(-1, battery.get(), "nothing published before a phone connects");
+
+      beatAndWait();
+      assertEquals(12.35, battery.get(), 1e-9, "rounded to 0.01 V");
+
+      volts[0] = 11.2;
+      now.addAndGet(100_000);
+      beatAndWait();
+      assertEquals(12.35, battery.get(), 1e-9, "held back within the period");
+
+      now.addAndGet(FetherController.BATTERY_PERIOD_MICROS);
+      beatAndWait();
+      assertEquals(11.2, battery.get(), 1e-9, "republished once the period passes");
+    }
   }
 }

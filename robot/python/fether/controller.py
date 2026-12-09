@@ -10,6 +10,8 @@ MAX_BUTTONS = 12
 DEFAULT_TIMEOUT_MICROS = 250_000
 MAX_LOG_ENTRIES = 50
 _VALID_MODES = ("teleop", "auto")
+# robot/battery is republished at most this often.
+BATTERY_PERIOD_MICROS = 500_000
 
 LEFT_X, LEFT_Y, RIGHT_X, RIGHT_Y = range(4)
 
@@ -21,6 +23,13 @@ _log_seq = itertools.count(1)
 def _nt_micros() -> int:
     # ntcore's clock counts nanoseconds as of WPILib 2027.
     return ntcore._now() // 1000
+
+
+def _robot_battery_voltage() -> float:
+    # Imported lazily so the module loads without wpilib (tests use ntcore only).
+    import wpilib
+
+    return wpilib.RobotController.getBatteryVoltage()
 
 
 class FetherController:
@@ -76,6 +85,9 @@ class FetherController:
         self._state_pub = inst.get_string_topic(f"{prefix}/robot/state").publish()
         self._log_pub = inst.get_string_array_topic(f"{prefix}/robot/log").publish()
         self._log_entries: list[str] = []
+        self._battery_pub = inst.get_double_topic(f"{prefix}/robot/battery").publish()
+        self._voltage: Optional[Callable[[], float]] = _robot_battery_voltage
+        self._last_battery_micros = -1
 
         # Cached state, protected by _lock and refreshed by _evaluate_state()
         # (see its docstring for when that happens).
@@ -186,6 +198,22 @@ class FetherController:
                 self._last_state = state
                 self._state_pub.set(state)
 
+            # Battery, for the phone's status corner: only while a phone
+            # listens, at most twice a second.
+            if connected and self._voltage is not None:
+                now = self._clock()
+                if self._last_battery_micros < 0 or now - self._last_battery_micros >= BATTERY_PERIOD_MICROS:
+                    self._battery_pub.set(round(self._voltage() * 100.0) / 100.0)
+                    self._last_battery_micros = now
+
+    def set_battery_voltage_supplier(self, supplier: Optional[Callable[[], float]]) -> None:
+        """Replaces the reading published on ``<prefix>/robot/battery`` (for
+        tests, or a robot that measures voltage elsewhere). Defaults to
+        ``wpilib.RobotController.getBatteryVoltage()``; None stops publishing."""
+        with self._lock:
+            self._voltage = supplier
+            self._last_battery_micros = -1
+
     def is_connected(self) -> bool:
         """True while heartbeats arrive within the staleness timeout."""
         self._evaluate_state()
@@ -279,3 +307,4 @@ class FetherController:
             sub.close()
         self._state_pub.close()
         self._log_pub.close()
+        self._battery_pub.close()
