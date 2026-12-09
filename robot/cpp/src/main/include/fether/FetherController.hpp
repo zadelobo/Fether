@@ -13,6 +13,7 @@
 #include "wpi/nt/BooleanArrayTopic.hpp"
 #include "wpi/nt/BooleanTopic.hpp"
 #include "wpi/nt/DoubleArrayTopic.hpp"
+#include "wpi/nt/DoubleTopic.hpp"
 #include "wpi/nt/IntegerTopic.hpp"
 #include "wpi/nt/NetworkTableInstance.hpp"
 #include "wpi/nt/NetworkTableListener.hpp"
@@ -55,6 +56,8 @@ class FetherController {
   static constexpr int kAxisCount = 4;
   static constexpr int kMaxButtons = 12;
   static constexpr int64_t kDefaultTimeoutMicros = 250'000;
+  /** robot/battery is republished at most this often. */
+  static constexpr int64_t kBatteryPeriodMicros = 500'000;
   /** Ring buffer capacity for /<prefix>/robot/log. */
   static constexpr size_t kMaxLogEntries = 50;
 
@@ -116,6 +119,15 @@ class FetherController {
   /** Microseconds since the last heartbeat, or -1 if none has arrived. */
   int64_t GetMicrosSinceHeartbeat() const;
 
+  /** Volts; defaults to wpi::RobotController::GetBatteryVoltage(). */
+  using VoltageSource = std::function<double()>;
+
+  /**
+   * Replaces the battery reading published on /<prefix>/robot/battery (for
+   * tests, or a robot that measures voltage elsewhere). nullptr stops publishing.
+   */
+  void SetBatteryVoltageSource(VoltageSource source);
+
   /** Appends "<seq>\t<level>\t<text>" to the log ring buffer and republishes it. */
   void LogDebug(std::string_view text) const;
   void LogInfo(std::string_view text) const;
@@ -149,6 +161,7 @@ class FetherController {
   wpi::nt::BooleanSubscriber m_enabledSub;
   mutable wpi::nt::StringPublisher m_statePub;
   mutable wpi::nt::StringArrayPublisher m_logPub;
+  mutable wpi::nt::DoublePublisher m_batteryPub;
   int64_t m_timeoutMicros;
   Clock m_clock;
   mutable std::atomic<int64_t> m_lastBeatMicros{-1};
@@ -164,6 +177,9 @@ class FetherController {
   mutable bool m_cachedConnected = false;
   mutable bool m_cachedEnabled = false;
   mutable std::string m_cachedMode;
+  VoltageSource m_voltage;
+  // When robot/battery was last published; -1 before the first.
+  mutable int64_t m_lastBatteryMicros = -1;
   mutable std::vector<std::string> m_log;
   mutable uint64_t m_seq = 0;
 

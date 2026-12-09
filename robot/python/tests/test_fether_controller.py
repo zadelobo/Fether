@@ -45,6 +45,8 @@ def env():
     phone = FakePhone(inst)
     clock = Clock()
     controller = FetherController(inst, "/Fether", 250_000, clock)
+    # Keep tests off wpilib/HAL; the battery test installs its own reading.
+    controller.set_battery_voltage_supplier(lambda: 12.5)
     yield inst, phone, clock, controller
     controller.close()
     ntcore.NetworkTableInstance.destroy(inst)
@@ -132,6 +134,7 @@ def test_real_clock_connects_then_goes_stale():
     try:
         phone = FakePhone(inst)
         c = FetherController(inst)
+        c.set_battery_voltage_supplier(lambda: 12.5)
         phone.send([0.5, 0, 0, 0], [True])
         deadline = time.monotonic() + 0.5
         while not c.is_connected() and time.monotonic() < deadline:
@@ -270,3 +273,31 @@ def test_pov_follows_phone_and_is_gated_on_enabled(env):
     pov.set(90)
     send_and_wait(phone, clock, c, [0, 0, 0, 0], [False], enabled=False)
     assert c.get_pov() == -1
+
+
+def test_battery_publishes_only_while_connected_at_most_twice_a_second(env):
+    from fether.controller import BATTERY_PERIOD_MICROS
+
+    inst, phone, clock, controller = env
+    volts = [12.345]
+    controller.set_battery_voltage_supplier(lambda: volts[0])
+    battery = inst.get_double_topic("/Fether/robot/battery").subscribe(-1.0)
+
+    controller.is_connected()
+    assert battery.get() == -1.0  # nothing before a phone connects
+
+    send_and_wait(phone, clock, controller, [0, 0, 0, 0], [])
+    controller.is_connected()
+    assert battery.get() == pytest.approx(12.35)  # rounded to 0.01 V
+
+    volts[0] = 11.2
+    clock.now += 100_000
+    send_and_wait(phone, clock, controller, [0, 0, 0, 0], [])
+    controller.is_connected()
+    assert battery.get() == pytest.approx(12.35)  # held back within the period
+
+    clock.now += BATTERY_PERIOD_MICROS
+    send_and_wait(phone, clock, controller, [0, 0, 0, 0], [])
+    controller.is_connected()
+    assert battery.get() == pytest.approx(11.2)
+    battery.close()

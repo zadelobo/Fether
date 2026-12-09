@@ -52,7 +52,10 @@ struct Fixture {
         controller{inst, "/Fether", FetherController::kDefaultTimeoutMicros,
                    [this] { return now.load(); }},
         state{inst.GetStringTopic("/Fether/robot/state").Subscribe("")},
-        log{inst.GetStringArrayTopic("/Fether/robot/log").Subscribe({})} {}
+        log{inst.GetStringArrayTopic("/Fether/robot/log").Subscribe({})} {
+    // Keep tests off the HAL; the battery test installs its own reading.
+    controller.SetBatteryVoltageSource([] { return 12.5; });
+  }
   ~Fixture() { wpi::nt::NetworkTableInstance::Destroy(inst); }
 
   // The clock is frozen while waiting, so a stamp from this send reads as 0 µs old.
@@ -195,6 +198,7 @@ TEST_CASE("Real clock: connected after a heartbeat, stale 250 ms later") {
   {
     FakePhone phone{inst};
     FetherController controller{inst};
+    controller.SetBatteryVoltageSource([] { return 12.5; });
     phone.enabled.Set(true);
     phone.Send({0.5, 0, 0, 0}, {1});
     bool connected = false;
@@ -291,4 +295,38 @@ TEST_CASE("POV reads through when enabled and rejects bad angles") {
   f.phone.enabled.Set(false);
   f.SendAndWait({0, 0, 0, 0}, {0});
   CHECK(f.controller.GetPOV() == -1);
+}
+
+TEST_CASE("Battery publishes only while a phone is connected, at most twice a second") {
+  Fixture f;
+  std::atomic<double> volts{12.345};
+  f.controller.SetBatteryVoltageSource([&] { return volts.load(); });
+  auto battery = f.inst.GetDoubleTopic("/Fether/robot/battery").Subscribe(-1.0);
+
+  // No phone yet: nothing published.
+  (void)f.controller.IsEnabled();
+  CHECK(battery.Get() == -1.0);
+
+  f.SendAndWait({0, 0, 0, 0}, {});
+  auto waitFor = [&](double expected) {
+    for (int i = 0; i < 400; ++i) {
+      (void)f.controller.IsEnabled();
+      if (battery.Get() == expected) return true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+  };
+  CHECK(waitFor(12.35));  // rounded to 0.01 V
+
+  // Within the period a new reading is held back...
+  volts = 11.2;
+  f.now += 100'000;
+  f.SendAndWait({0, 0, 0, 0}, {});
+  (void)f.controller.IsEnabled();
+  CHECK(battery.Get() == 12.35);
+
+  // ...and goes out once the period has passed.
+  f.now += FetherController::kBatteryPeriodMicros;
+  f.SendAndWait({0, 0, 0, 0}, {});
+  CHECK(waitFor(11.2));
 }

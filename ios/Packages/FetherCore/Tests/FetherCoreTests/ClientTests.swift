@@ -181,18 +181,20 @@ final class ClientTests: XCTestCase {
         XCTAssertFalse(s.control.current.enabled)
     }
 
-    func testReceivesRobotStateAndLog() throws {
+    func testReceivesRobotStateLogAndBattery() throws {
         let f = Factory()
         let s = makeSession(f)
         let box = Box()
         s.onRobotState = { box.state = $0 }
         s.onRobotLog = { box.lines += $0 }
+        s.onRobotBattery = { box.battery = $0 }
         s.start()
         waitUntil { (f.last?.valueMessages.count ?? 0) > 2 }
         let t = f.last!
         t.onEvent?(.text(NT4Wire.textFrame([
             ["method": "announce", "params": ["name": "/Fether/robot/state", "id": 41, "type": "string"]],
             ["method": "announce", "params": ["name": "/Fether/robot/log", "id": 42, "type": "string[]"]],
+            ["method": "announce", "params": ["name": "/Fether/robot/battery", "id": 43, "type": "double"]],
         ])))
         var w = MessagePackWriter()
         func frame(_ id: Int64, _ type: UInt64, _ body: (inout MessagePackWriter) -> Void) {
@@ -200,8 +202,9 @@ final class ClientTests: XCTestCase {
         }
         frame(41, 4) { $0.write("teleop") }
         frame(42, 20) { $0.writeArrayHeader(2); $0.write("1\tinfo\tphone connected"); $0.write("2\twarn\tphone lost") }
+        frame(43, 1) { $0.write(12.34) }
         t.onEvent?(.binary(w.bytes))
-        waitUntil { box.state == .teleop && box.lines.count == 2 }
+        waitUntil { box.state == .teleop && box.lines.count == 2 && box.battery == 12.34 }
         XCTAssertEqual(box.lines[1], RobotLogLine(seq: 2, level: .warn, text: "phone lost"))
         s.suspend()
     }
@@ -236,6 +239,8 @@ final class Box: @unchecked Sendable {
     private let lock = NSLock()
     private var _state: RobotState?
     private var _lines: [RobotLogLine] = []
+    private var _battery: Double?
+    var battery: Double? { get { lock.lock(); defer { lock.unlock() }; return _battery } set { lock.lock(); _battery = newValue; lock.unlock() } }
     var state: RobotState? { get { lock.lock(); defer { lock.unlock() }; return _state } set { lock.lock(); _state = newValue; lock.unlock() } }
     var lines: [RobotLogLine] { get { lock.lock(); defer { lock.unlock() }; return _lines } set { lock.lock(); _lines = newValue; lock.unlock() } }
 }

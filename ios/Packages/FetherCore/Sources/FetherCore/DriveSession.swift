@@ -12,6 +12,7 @@ public final class DriveSession: @unchecked Sendable {
         public static let enabled = "/Fether/enabled"
         public static let robotState = "/Fether/robot/state"
         public static let robotLog = "/Fether/robot/log"
+        public static let robotBattery = "/Fether/robot/battery"
     }
 
     public static let publishPeriod: TimeInterval = 0.020
@@ -25,6 +26,8 @@ public final class DriveSession: @unchecked Sendable {
     public var onRobotState: (@Sendable (RobotState?) -> Void)?
     /// New robot log lines (the robot republishes its whole ring); called on the client queue.
     public var onRobotLog: (@Sendable ([RobotLogLine]) -> Void)?
+    /// Robot battery volts (robot libraries that publish it); called on the client queue.
+    public var onRobotBattery: (@Sendable (Double) -> Void)?
 
     /// Called on the client queue.
     public var onStateChange: (@Sendable (ConnectionState) -> Void)? {
@@ -56,7 +59,7 @@ public final class DriveSession: @unchecked Sendable {
         modePub = client.addPublisher(name: Topic.mode, type: "string")
         enabledPub = client.addPublisher(name: Topic.enabled, type: "boolean")
         povPub = client.addPublisher(name: Topic.pov, type: "int")
-        client.addSubscription(topics: [Topic.robotState, Topic.robotLog])
+        client.addSubscription(topics: [Topic.robotState, Topic.robotLog, Topic.robotBattery])
         client.onReady = { [weak self] in
             // New connection: start from zeros, disabled, and resend the source string.
             self?.latch.arm()
@@ -68,6 +71,8 @@ public final class DriveSession: @unchecked Sendable {
             switch (topic, value) {
             case (Topic.robotState, let .string(s)): self.onRobotState?(RobotState(rawValue: s))
             case (Topic.robotLog, let .stringArray(a)): self.onRobotLog?(RobotLogLine.parse(a))
+            case (Topic.robotBattery, let .double(v)) where v.isFinite: self.onRobotBattery?(v)
+            case (Topic.robotBattery, let .float(v)) where v.isFinite: self.onRobotBattery?(Double(v))
             default: break
             }
         }

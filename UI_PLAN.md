@@ -13,7 +13,7 @@ The old drive screen, control bar, button grid, layout editor and sheets are bei
 | Sticks | The square pad is the touch zone. Where the thumb lands becomes neutral and the knob follows it. Returns to center on release. |
 | Dead zone | A single global setting (was per layout). |
 | Physical controller | Always drives when connected (`preferTouch` is removed). The controller graphic becomes a live mirror of its input. Touch comes back when it disconnects, with a brief "Controller lost" notice. It drives in both orientations. |
-| Enable gesture (Controller) | **3-finger swipe up anywhere** to enable. The glow follows the swipe, commits at about 60% of screen height, and releasing earlier cancels. **3-finger tap or 3-finger swipe down** disables. No IMU. System 3-finger undo gestures are turned off. |
+| Enable gesture (Controller) | **3-finger swipe up anywhere** to enable. The glow follows the swipe, commits at about 45% of screen height, and releasing earlier cancels. **3-finger tap or 3-finger swipe down** disables. No IMU. System 3-finger undo gestures are turned off. |
 | Glow | Edge vignette about 15% deep. **Blue**: offline (steady) or connecting (slow pulse). **Red**: connected and disabled. **Amber**: enable requested, robot hasn't confirmed. **Green**: enabled and confirmed. Shape-coded marks keep state readable without color. |
 | Haptics | Enable = rising double tap. Disable = one heavy thud. Gesture progress ticks as you swipe. Control-press haptics can be turned off; enable/disable haptics can't. |
 | Learning the gesture | A first-run animated coach overlay (replayable from Settings), plus a "3-finger swipe up to enable" caption while connected and disabled. The caption hides after the first enable in each session. |

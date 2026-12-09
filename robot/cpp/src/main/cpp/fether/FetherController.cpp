@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "wpi/nt/ntcore_cpp.hpp"
+#include "wpi/system/RobotController.hpp"
 
 using namespace fether;
 
@@ -32,8 +33,10 @@ FetherController::FetherController(wpi::nt::NetworkTableInstance inst,
       m_enabledSub{inst.GetBooleanTopic(Topic(prefix, "enabled")).Subscribe(false)},
       m_statePub{inst.GetStringTopic(Topic(prefix, "robot/state")).Publish()},
       m_logPub{inst.GetStringArrayTopic(Topic(prefix, "robot/log")).Publish()},
+      m_batteryPub{inst.GetDoubleTopic(Topic(prefix, "robot/battery")).Publish()},
       m_timeoutMicros{timeoutMicros},
-      m_clock{std::move(clock)} {
+      m_clock{std::move(clock)},
+      m_voltage{[] { return wpi::RobotController::GetBatteryVoltage().value(); }} {
   // Published once at construction; EvaluateState() only republishes on change.
   m_statePub.Set("disabled");
 
@@ -47,6 +50,12 @@ FetherController::FetherController(wpi::nt::NetworkTableInstance inst,
         m_lastBeatMicros.store(Now(), std::memory_order_release);
         EvaluateState();
       });
+}
+
+void FetherController::SetBatteryVoltageSource(VoltageSource source) {
+  std::lock_guard<std::mutex> lock(m_mutex);
+  m_voltage = std::move(source);
+  m_lastBatteryMicros = -1;
 }
 
 int64_t FetherController::Now() const {
@@ -114,6 +123,15 @@ void FetherController::EvaluateState() const {
   if (state != m_lastState) {
     m_statePub.Set(state);
     m_lastState = state;
+  }
+
+  // Battery, for the phone's status corner: only while a phone listens, at most twice a second.
+  if (connected && m_voltage) {
+    int64_t now = Now();
+    if (m_lastBatteryMicros < 0 || now - m_lastBatteryMicros >= kBatteryPeriodMicros) {
+      m_batteryPub.Set(std::round(m_voltage() * 100.0) / 100.0);
+      m_lastBatteryMicros = now;
+    }
   }
 
   m_cachedConnected = connected;

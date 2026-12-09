@@ -305,6 +305,9 @@ final class AppModel {
         s.onRobotState = { [weak self] state in
             Task { @MainActor in self?.robotState = state }
         }
+        s.onRobotBattery = { [weak self] volts in
+            Task { @MainActor in self?.robotBattery = volts }
+        }
         s.onRobotLog = { [weak self] lines in
             Task { @MainActor in self?.log.ingest(lines) }
         }
