@@ -259,7 +259,9 @@ private struct StickPad: View {
                     .overlay(Circle().stroke(engaged ? Theme.accent : Theme.outline, lineWidth: 1.5))
                     .frame(width: knob, height: knob)
                     .position(x: center.x + value.x * travel, y: center.y - value.y * travel)
-                    .animation(origin == nil && !reduceMotion ? .snappy(duration: 0.18) : nil, value: value)
+                    // Only touch gets the eased return to center. A mirrored hardware stick
+                    // (input == nil) must track the real one frame-for-frame, so never smooth it.
+                    .animation(input != nil && origin == nil && !reduceMotion ? .snappy(duration: 0.18) : nil, value: value)
             }
             .clipShape(shape)
             .contentShape(shape)
