@@ -24,6 +24,10 @@ struct ControllerScreen: View {
                                onEnd: model.threeFingerEnded)
         )
         .animation(.easeInOut(duration: 0.25), value: model.coachSeen)
+        // Edge swipes otherwise hold touches near the screen edges while iOS decides whether
+        // they open Control Center or Notification Center, which delays the D-pad and face
+        // buttons. Deferring makes those panels take a second swipe here.
+        .defersSystemGestures(on: .all)
     }
 
     @ViewBuilder private var pad: some View {

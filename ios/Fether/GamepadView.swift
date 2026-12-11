@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The Fether gamepad, laid out on the design canvas of the horizontal mock
 /// (2622 × 1206 units) and scaled uniformly to fit. The same view draws touch
@@ -100,27 +101,73 @@ private struct KeyFace<S: Shape>: View {
 }
 
 private extension View {
-    /// Press while any finger is down on this control; release when it lifts.
+    /// Press while any finger is down on this control; release when the last one lifts.
     func pressable(_ input: PadInput?, _ change: @escaping (Bool) -> Void) -> some View {
         modifier(Pressable(enabled: input != nil, change: change))
     }
 }
 
+/// Buttons read raw UIKit touches instead of a SwiftUI gesture. A `DragGesture` reports
+/// through `@GestureState` and `onChange`, which lands a frame or more after the finger;
+/// `touchesBegan` fires the moment the touch is delivered, so the key floods and the
+/// haptic fires in the same frame.
 private struct Pressable: ViewModifier {
     let enabled: Bool
     let change: (Bool) -> Void
-    @GestureState private var down = false
 
     func body(content: Content) -> some View {
         if enabled {
-            content
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0)
-                    .updating($down) { _, s, _ in s = true })
-                // @GestureState resets on cancel too, so a stolen touch never sticks a button.
-                .onChange(of: down) { _, d in change(d) }
+            content.overlay(TouchZone(change: change))
         } else {
             content
+        }
+    }
+}
+
+private struct TouchZone: UIViewRepresentable {
+    let change: (Bool) -> Void
+
+    func makeUIView(context: Context) -> ZoneView {
+        let v = ZoneView()
+        v.backgroundColor = .clear
+        v.isMultipleTouchEnabled = true
+        v.isExclusiveTouch = false
+        return v
+    }
+
+    func updateUIView(_ view: ZoneView, context: Context) { view.change = change }
+
+    static func dismantleUIView(_ view: ZoneView, coordinator: ()) { view.releaseAll() }
+
+    final class ZoneView: UIView {
+        var change: (Bool) -> Void = { _ in }
+        private var down = Set<ObjectIdentifier>()
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            let wasUp = down.isEmpty
+            for t in touches { down.insert(ObjectIdentifier(t)) }
+            if wasUp, !down.isEmpty { change(true) }
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { lift(touches) }
+        // A cancelled touch (system gesture, interruption) releases too, so nothing sticks.
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { lift(touches) }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil { releaseAll() }
+        }
+
+        func releaseAll() {
+            guard !down.isEmpty else { return }
+            down = []
+            change(false)
+        }
+
+        private func lift(_ touches: Set<UITouch>) {
+            guard !down.isEmpty else { return }
+            for t in touches { down.remove(ObjectIdentifier(t)) }
+            if down.isEmpty { change(false) }
         }
     }
 }

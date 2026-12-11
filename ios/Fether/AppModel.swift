@@ -373,16 +373,15 @@ final class AppModel {
 
     func setButton(_ button: PadButton, pressed: Bool) {
         guard !suppressTouch || !pressed, touch.buttons[button.rawValue] != pressed else { return }
+        if pressed { pressHaptic() }
         touch.buttons[button.rawValue] = pressed
-        if pressed, hapticsOn { tap.impactOccurred() }
         pushInput()
     }
 
     func setDPad(_ direction: DPadDirection, pressed: Bool) {
-        guard !suppressTouch || !pressed else { return }
-        let changed = pressed ? touch.dpad.insert(direction).inserted : touch.dpad.remove(direction) != nil
-        guard changed else { return }
-        if pressed, hapticsOn { tap.impactOccurred() }
+        guard !suppressTouch || !pressed, touch.dpad.contains(direction) != pressed else { return }
+        if pressed { pressHaptic() }
+        if pressed { touch.dpad.insert(direction) } else { touch.dpad.remove(direction) }
         pushInput()
     }
 
@@ -394,7 +393,20 @@ final class AppModel {
         pushInput()
     }
 
-    func stickEngaged() { if hapticsOn { tap.impactOccurred(intensity: 0.6) } }
+    func stickEngaged() {
+        guard hapticsOn else { return }
+        tap.impactOccurred(intensity: 0.6)
+        tap.prepare()
+    }
+
+    /// Fires before any state or network work so the tap lands with the touch. The engine
+    /// idles a few seconds after `prepare()`, and a cold engine adds tens of milliseconds,
+    /// so every tap re-arms it for the next one.
+    private func pressHaptic() {
+        guard hapticsOn else { return }
+        tap.impactOccurred()
+        tap.prepare()
+    }
 
     private func resetTouch() {
         touch = PadState()
