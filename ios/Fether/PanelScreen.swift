@@ -238,7 +238,8 @@ private struct RobotReadout: View {
 
     private var robot: String {
         guard model.connection.isConnected else { return "--" }
-        return model.robotState.map { $0.rawValue.capitalized } ?? "Not reporting"
+        guard model.robotCodeRunning else { return "No robot code" }
+        return model.robotState.map { $0.rawValue.capitalized } ?? "--"
     }
 }
 

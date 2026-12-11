@@ -11,6 +11,6 @@ let package = Package(
     targets: [
         .target(name: "FetherCore"),
         .executableTarget(name: "fether-cli", dependencies: ["FetherCore"]),
-        .testTarget(name: "FetherCoreTests", dependencies: ["FetherCore"]),
+        .testTarget(name: "FetherCoreTests", dependencies: ["FetherCore"], resources: [.copy("Fixtures")]),
     ]
 )

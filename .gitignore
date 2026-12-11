@@ -5,10 +5,3 @@
 xcuserdata/
 DerivedData/
 build/
-.gradle/
-bin/
-*.class
-__pycache__/
-networktables.json
-simgui*.json
-imgui.ini

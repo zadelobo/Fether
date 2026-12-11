@@ -64,7 +64,7 @@ struct SettingsTab: View {
                             .padding(.horizontal, 14)
                             .frame(minHeight: 52)
                     }
-                    note("The robot sees this phone as Fether-\(model.driverName). For WPILib simulation on a Mac, use the Mac's LAN address.")
+                    note("Robot code sees this phone as an Xbox controller named Fether-\(model.driverName), on port 0.")
                 }
 
                 VStack(spacing: 8) {
@@ -80,13 +80,8 @@ struct SettingsTab: View {
                 }
 
                 VStack(spacing: 8) {
-                    SectionLabel("Robot enable")
-                    Plate {
-                        InkToggle(title: "Act as Driver Station", isOn: $model.actAsDriverStation)
-                    }
-                    note(model.actAsDriverStation
-                         ? "This phone enables the robot itself, so no Driver Station laptop is needed. Close the official Driver Station: a Systemcore listens to one at a time."
-                         : "The official Driver Station enables the robot. The phone's Enable only lets its sticks through.")
+                    SectionLabel("Driver Station")
+                    note("This phone is the robot's Driver Station: it enables the robot and sends a controller, so no laptop is needed. Close the official Driver Station first: a Systemcore listens to one at a time.")
                 }
 
                 VStack(spacing: 8) {
@@ -105,9 +100,9 @@ struct SettingsTab: View {
                     Plate {
                         ReadoutRow(label: "App") { value(appVersion) }
                         Rule()
-                        ReadoutRow(label: "Protocol") { value("NT4 · /Fether") }
+                        ReadoutRow(label: "Protocol") { value("FRC Driver Station 2027") }
                         Rule()
-                        ReadoutRow(label: "Port") { value("5810") }
+                        ReadoutRow(label: "Ports") { value("UDP 1110 · TCP 1740") }
                     }
                 }
             }

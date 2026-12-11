@@ -2,22 +2,6 @@ import XCTest
 @testable import FetherCore
 
 final class LogicTests: XCTestCase {
-    func testTimeSyncKeepsLowestRTTSample() {
-        var ts = TimeSync()
-        XCTAssertNil(ts.serverTime(localMicros: 0))
-        // Sent at 1000, server says 50_000, received at 1400: RTT 400, offset 50_000 + 200 - 1400.
-        ts.handleReply(echoedLocalMicros: 1000, serverMicros: 50_000, nowLocalMicros: 1400)
-        XCTAssertEqual(ts.offsetMicros, 48_800)
-        XCTAssertEqual(ts.serverTime(localMicros: 2000), 50_800)
-        // Worse RTT does not move the offset but is reported.
-        ts.handleReply(echoedLocalMicros: 2000, serverMicros: 99_999, nowLocalMicros: 3000)
-        XCTAssertEqual(ts.offsetMicros, 48_800)
-        XCTAssertEqual(ts.lastRTTMicros, 1000)
-        // Better RTT replaces it.
-        ts.handleReply(echoedLocalMicros: 4000, serverMicros: 53_000, nowLocalMicros: 4100)
-        XCTAssertEqual(ts.offsetMicros, 53_000 + 50 - 4100)
-    }
-
     func testBackoffDoublesToCap() {
         var b = Backoff(initial: 0.25, maximum: 4)
         XCTAssertEqual((0..<7).map { _ in b.nextDelay() }, [0.25, 0.5, 1, 2, 4, 4, 4])
@@ -83,45 +67,21 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(latch.filter(held).isNeutral, true)
     }
 
-    func testURLBuilding() {
-        XCTAssertEqual(NT4Client.url(host: "172.30.0.1", port: 5810, clientName: "Fether-Driver's iPhone")?.absoluteString,
-                       "ws://172.30.0.1:5810/nt/Fether-Driver%27s%20iPhone")
-        XCTAssertEqual(NT4Client.url(host: "localhost", port: 5810, clientName: "a@b")?.absoluteString,
-                       "ws://localhost:5810/nt/a-b")
-    }
-
-    func testRobotLogParsingSkipsMalformedEntries() {
-        let lines = RobotLogLine.parse(["1\tinfo\thello\tworld", "x\tinfo\tbad", "2\tnope\tbad", "short", "3\terror\t"])
-        XCTAssertEqual(lines, [RobotLogLine(seq: 1, level: .info, text: "hello\tworld"),
-                               RobotLogLine(seq: 3, level: .error, text: "")])
-    }
-
-    func testLogBookDedupesRestartsAndCaps() {
-        var book = LogBook()
-        book.ingest([RobotLogLine(seq: 1, level: .info, text: "a"), RobotLogLine(seq: 2, level: .info, text: "b")])
-        book.ingest([RobotLogLine(seq: 1, level: .info, text: "a"), RobotLogLine(seq: 2, level: .info, text: "b"),
-                     RobotLogLine(seq: 3, level: .warn, text: "c")])
-        XCTAssertEqual(book.entries.map(\.text), ["a", "b", "c"])
-        // Sequence goes backwards: robot code restarted.
-        book.ingest([RobotLogLine(seq: 1, level: .info, text: "boot")])
-        XCTAssertEqual(book.entries.map(\.text).suffix(2), ["Robot log restarted (robot code restarted)", "boot"])
-        for i in 0..<(LogBook.limit + 20) { book.appendApp(.debug, "x\(i)") }
-        XCTAssertEqual(book.entries.count, LogBook.limit)
-        XCTAssertEqual(book.entries.last?.text, "x\(LogBook.limit + 19)")
-        XCTAssertTrue(book.exportText(minLevel: .error).isEmpty)
-    }
-
     func testControlBoxDisableKeepsMode() {
         let box = ControlBox(ControlState(mode: .auto, enabled: true))
         box.disable()
         XCTAssertEqual(box.current, ControlState(mode: .auto, enabled: false))
     }
 
-    func testNT4ValueDecodesAllTypes() {
-        XCTAssertEqual(NT4Value(typeCode: 20, payload: .array([.string("a"), .string("b")])), .stringArray(["a", "b"]))
-        XCTAssertEqual(NT4Value(typeCode: 4, payload: .string("x")), .string("x"))
-        XCTAssertEqual(NT4Value(typeCode: 17, payload: .array([.int(1), .double(2.5)])), .doubleArray([1, 2.5]))
-        XCTAssertNil(NT4Value(typeCode: 20, payload: .array([.string("a"), .int(1)])))
-        XCTAssertNil(NT4Value(typeCode: 99, payload: .nil_))
+    func testLogBookCapsAndExports() {
+        var book = LogBook()
+        book.appendRobot(.warn, "robot line")
+        book.appendApp(.info, "app line")
+        XCTAssertEqual(book.entries.map(\.origin), [.robot, .app])
+        XCTAssertTrue(book.exportText(minLevel: .warn).hasSuffix("WARN [robot] robot line"))
+        for i in 0..<(LogBook.limit + 20) { book.appendApp(.debug, "x\(i)") }
+        XCTAssertEqual(book.entries.count, LogBook.limit)
+        XCTAssertEqual(book.entries.last?.text, "x\(LogBook.limit + 19)")
+        XCTAssertTrue(book.exportText(minLevel: .error).isEmpty)
     }
 }

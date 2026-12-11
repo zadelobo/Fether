@@ -89,9 +89,8 @@ struct StatusCluster: View {
     }
 
     private func headline(now: Date) -> String {
-        if model.connection.isConnected, model.robotState == nil,
-           let since = model.connectedSince, now.timeIntervalSince(since) > 3 {
-            return "Robot not reporting"
+        if model.connection.isConnected, !model.robotCodeRunning {
+            return "No robot code"
         }
         return model.glow.title
     }

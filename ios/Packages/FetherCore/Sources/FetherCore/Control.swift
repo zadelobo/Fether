@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the phone asks the robot to run. Mirrors the robot library's `getMode()`.
+/// What the phone asks the robot to run.
 public enum DriveMode: String, CaseIterable, Codable, Sendable {
     case teleop
     case auto
@@ -8,7 +8,7 @@ public enum DriveMode: String, CaseIterable, Codable, Sendable {
     public var title: String { self == .teleop ? "Teleop" : "Auto" }
 }
 
-/// Enable / mode request published to the robot every tick.
+/// Enable / mode request sent to the robot every tick.
 public struct ControlState: Equatable, Sendable {
     public var mode: DriveMode
     public var enabled: Bool
@@ -19,7 +19,7 @@ public struct ControlState: Equatable, Sendable {
     }
 }
 
-/// Thread-safe holder the UI writes to and the publish loop reads from.
+/// Thread-safe holder the UI writes to and the send loop reads from.
 public final class ControlBox: @unchecked Sendable {
     private let lock = NSLock()
     private var value: ControlState
