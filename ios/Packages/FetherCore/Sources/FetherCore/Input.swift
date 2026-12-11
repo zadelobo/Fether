@@ -19,13 +19,17 @@ public struct InputSnapshot: Equatable, Sendable {
     /// D-pad as a WPILib POV angle: 0 up, 90 right, 180 down, 270 left, diagonals between; -1 released.
     public var pov: Int
     public var source: InputSource
+    /// `[left, right]` trigger, 0...1. Defaults to the L2/R2 buttons (indexes 10 and 11) as 0 or 1,
+    /// which is all the touch pad has; game controllers pass their analog values.
+    public var triggers: [Double]
 
     public init(axes: [Double] = [0, 0, 0, 0], buttons: [Bool] = [], pov: Int = -1,
-                source: InputSource = .touch) {
+                source: InputSource = .touch, triggers: [Double]? = nil) {
         self.axes = axes
         self.buttons = buttons
         self.pov = pov
         self.source = source
+        self.triggers = triggers ?? [10, 11].map { $0 < buttons.count && buttons[$0] ? 1 : 0 }
         normalize()
     }
 
@@ -58,10 +62,13 @@ public struct InputSnapshot: Equatable, Sendable {
         axes = a.map { $0.isFinite ? min(1, max(-1, $0)) : 0 }
         if pov < 0 || pov > 315 || pov % 45 != 0 { pov = -1 }
         if buttons.count > Self.maxButtons { buttons = Array(buttons.prefix(Self.maxButtons)) }
+        var t = Array(triggers.prefix(2))
+        while t.count < 2 { t.append(0) }
+        triggers = t.map { $0.isFinite ? min(1, max(0, $0)) : 0 }
     }
 
     public var isNeutral: Bool {
-        axes.allSatisfy { $0 == 0 } && !buttons.contains(true) && pov == -1
+        axes.allSatisfy { $0 == 0 } && !buttons.contains(true) && pov == -1 && triggers.allSatisfy { $0 == 0 }
     }
 
     public var zeroed: InputSnapshot { .zero(buttonCount: buttons.count, source: source) }
