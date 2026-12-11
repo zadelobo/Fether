@@ -1,48 +1,47 @@
 import Foundation
 import FetherCore
 
-// Headless phone stand-in: connects like the app and publishes a scripted input
-// pattern. Use it to test robot code (or the NT4 client) without an iPhone.
+// Headless phone stand-in: acts as the robot's Driver Station like the app does, and sends a
+// scripted input pattern as an Xbox controller in slot 0. Use it to test robot code without
+// an iPhone. Close the official Driver Station first: the robot listens to one at a time.
 //
-//   fether-cli [--host 127.0.0.1] [--name cli] [--seconds 5] [--pattern sweep|drive|hold|zero]
-//                  [--drop-after S]   (exit abruptly after S seconds, no zero frame)
-//                  [--mode teleop|auto] [--enable] [--ds]
-//   --enable turns the robot on 0.3 s after each connect.
-//   --ds also sends Driver Station packets, so it enables a Systemcore with no official DS.
-//   Robot state and log lines are printed as they arrive.
+//   fether-cli [--host 127.0.0.1] [--seconds 5] [--pattern sweep|drive|hold|zero]
+//              [--drop-after S]   (exit abruptly after S seconds, no disabled packet)
+//              [--mode teleop|auto] [--enable]
+//   --enable enables the robot 0.3 s after each connect.
+//   --ds is accepted and ignored: the CLI always acts as the Driver Station now.
+//   --name is accepted and ignored (it named the NT4 client).
+//   Connection, robot state and robot console lines are printed as they arrive.
 
 var host = "127.0.0.1"
-var name = "cli"
 var seconds = 5.0
 var pattern = "sweep"
 var dropAfter: Double?
 var mode = DriveMode.teleop
 var enable = false
-var actAsDS = false
 
 var args = CommandLine.arguments.dropFirst().makeIterator()
 while let a = args.next() {
     switch a {
     case "--host": host = args.next() ?? host
-    case "--name": name = args.next() ?? name
+    case "--name": _ = args.next()
     case "--seconds": seconds = Double(args.next() ?? "") ?? seconds
     case "--pattern": pattern = args.next() ?? pattern
     case "--drop-after": dropAfter = Double(args.next() ?? "")
     case "--mode": mode = DriveMode(rawValue: args.next() ?? "") ?? mode
     case "--enable": enable = true
-    case "--ds": actAsDS = true
+    case "--ds": break
     case "-h", "--help":
-        print("usage: fether-cli [--host H] [--name N] [--seconds S] [--pattern sweep|drive|hold|zero] [--drop-after S] [--mode teleop|auto] [--enable] [--ds]")
+        print("usage: fether-cli [--host H] [--seconds S] [--pattern sweep|drive|hold|zero] [--drop-after S] [--mode teleop|auto] [--enable]")
         exit(0)
     default:
         FileHandle.standardError.write(Data("unknown argument \(a)\n".utf8)); exit(2)
     }
 }
 
-let session = DriveSession(host: host, deviceName: name, actAsDriverStation: actAsDS,
-                           makeTransport: { SocketTransport() })
-session.client.onLog = { print("[nt4] \($0)") }
-var wasConnected = false // touched only on the client queue
+let session = DriverStationSession(host: host)
+session.onLog = { print("[ds] \($0)") }
+var wasConnected = false // touched only on the session queue
 session.onStateChange = { state in
     print("[state] \(state)")
     // `.connected` repeats with every RTT update; act only on the transition.
@@ -56,14 +55,13 @@ session.onStateChange = { state in
     }
     wasConnected = state.isConnected
 }
-session.onRobotState = { print("[robot state] \($0?.rawValue ?? "unknown")") }
-var book = LogBook()
-session.onRobotLog = { lines in
-    // The robot republishes its whole ring; print only lines not seen before.
-    let before = book.entries.count
-    book.ingest(lines)
-    for e in book.entries.dropFirst(before) { print("[robot log] \(e.level.label) \(e.text)") }
+var lastRobot: String?
+session.onStatus = { s in
+    let desc = "\(s.robotState.rawValue)\(s.codeRunning ? "" : " (no robot code)")\(s.eStopped ? " E-STOPPED" : "")"
+        + (s.batteryVolts.map { String(format: ", %.1f V", $0) } ?? "")
+    if desc != lastRobot { print("[robot] \(desc)"); lastRobot = desc }
 }
+session.onConsole = { level, text in print("[robot \(level.label)] \(text)") }
 session.control.set(ControlState(mode: mode))
 
 let start = Date()
@@ -77,9 +75,9 @@ inputTimer.setEventHandler {
     case "zero":
         session.input.set(.zero(buttonCount: 4, source: .touch))
     case "drive":
-        // Sticks only, no buttons (button 1 is often bound to an automatic
-        // action). Neutral for 0.3 s for the latch, then forward/back and
-        // left/right on the left stick, with a gentle turn on the right stick.
+        // Sticks only, no buttons (button A is often bound to an automatic action).
+        // Neutral for 0.3 s for the latch, then forward/back and left/right on the left
+        // stick, with a gentle turn on the right stick.
         if t < 0.3 {
             session.input.set(.zero(buttonCount: 4, source: .touch))
         } else {
@@ -103,12 +101,12 @@ session.start()
 
 if let dropAfter {
     DispatchQueue.global().asyncAfter(deadline: .now() + dropAfter) {
-        print("[cli] dropping without zero frame"); exit(3)
+        print("[cli] dropping without a disabled packet"); exit(3)
     }
 }
 DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
     session.suspend {
-        print("[cli] done, heartbeat=\(session.heartbeatValue)")
+        print("[cli] done")
         exit(0)
     }
 }
