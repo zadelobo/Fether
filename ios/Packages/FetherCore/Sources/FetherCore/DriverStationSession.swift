@@ -22,6 +22,10 @@ public final class DriverStationSession: @unchecked Sendable {
     /// Enabled is only sent if a reply arrived at most this long ago.
     public static let enableWindow: TimeInterval = 0.25
     static let timeTagInterval: Int64 = 500_000
+    /// The local UDP port. MrcCommDaemon treats a packet from a different source port as a
+    /// second Driver Station and ignores it until the first has been silent for 5 s, so a
+    /// fixed port lets a restarted session (app back in the foreground) take over at once.
+    public static let localUDPPort: UInt16 = 1150
 
     public let queue = DispatchQueue(label: "fether.ds")
     public let input: InputBox
@@ -45,6 +49,7 @@ public final class DriverStationSession: @unchecked Sendable {
     private let descriptors: [DSJoystickDescriptor]
     private let udpPort: UInt16
     private let tcpPort: UInt16
+    private let localPort: UInt16
     private var udp: Int32 = -1
     private var readSource: DispatchSourceRead?
     private var timer: DispatchSourceTimer?
@@ -63,8 +68,10 @@ public final class DriverStationSession: @unchecked Sendable {
 
     public init(host: String, input: InputBox = InputBox(), control: ControlBox = ControlBox(),
                 descriptors: [DSJoystickDescriptor] = [FetherGamepad.descriptor],
-                udpPort: UInt16 = DSWire.udpPort, tcpPort: UInt16 = DSWire.tcpPort) {
+                udpPort: UInt16 = DSWire.udpPort, tcpPort: UInt16 = DSWire.tcpPort,
+                localUDPPort: UInt16 = DriverStationSession.localUDPPort) {
         self.host = host
+        self.localPort = localUDPPort
         self.udpPort = udpPort
         self.tcpPort = tcpPort
         self.input = input
@@ -206,6 +213,11 @@ public final class DriverStationSession: @unchecked Sendable {
         let fd = socket(AF_INET, dsSockDgram, 0)
         guard fd >= 0 else { onLog?("udp socket failed"); return }
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        var one: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+        if localPort != 0 && !dsBind(fd, port: localPort) {
+            onLog?("UDP port \(localPort) is busy; using any port (the robot may ignore this session for 5 s)")
+        }
         udp = fd
         let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         src.setEventHandler { [weak self] in self?.drainUDP() }
@@ -341,12 +353,24 @@ private let dsSockDgram = Int32(SOCK_DGRAM.rawValue)
 private let dsSockStream = Int32(SOCK_STREAM.rawValue)
 private let dsClose = Glibc.close
 private let dsConnect = Glibc.connect
+private let dsBindCall = Glibc.bind
 #else
 private let dsSockDgram = SOCK_DGRAM
 private let dsSockStream = SOCK_STREAM
 private let dsClose = Darwin.close
 private let dsConnect = Darwin.connect
+private let dsBindCall = Darwin.bind
 #endif
+
+private func dsBind(_ fd: Int32, port: UInt16) -> Bool {
+    var a = sockaddr_in()
+    a.sin_family = sa_family_t(AF_INET)
+    a.sin_port = port.bigEndian
+    a.sin_addr.s_addr = 0 // INADDR_ANY
+    return withUnsafePointer(to: &a) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { dsBindCall(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+    } == 0
+}
 
 private func dsResolve(_ host: String, port: UInt16) -> sockaddr_in? {
     var hints = addrinfo()

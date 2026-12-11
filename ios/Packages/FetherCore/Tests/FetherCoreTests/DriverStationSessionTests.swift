@@ -146,7 +146,7 @@ final class DriverStationSessionTests: XCTestCase {
     }
 
     func makeSession(_ robot: FakeRobot, _ rec: Recorder) -> DriverStationSession {
-        let s = DriverStationSession(host: "127.0.0.1", udpPort: robot.udpPort, tcpPort: robot.tcpPort)
+        let s = DriverStationSession(host: "127.0.0.1", udpPort: robot.udpPort, tcpPort: robot.tcpPort, localUDPPort: 0)
         s.onStateChange = { rec.add($0) }
         s.onConsole = { rec.add($0, $1) }
         return s
