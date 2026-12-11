@@ -67,7 +67,7 @@ struct StatusCluster: View {
                 }
                 HStack(spacing: 8) {
                     StationMark(state: model.glow.mark, size: 13, color: model.glow.color)
-                    Text(headline(now: ctx.date))
+                    Text(headline)
                         .font(.fetherMono(.subheadline, size: 15, weight: .semibold))
                         .foregroundStyle(Theme.porcelain)
                 }
@@ -88,7 +88,7 @@ struct StatusCluster: View {
         return "-- ms"
     }
 
-    private func headline(now: Date) -> String {
+    private var headline: String {
         if model.connection.isConnected, !model.robotCodeRunning {
             return "No robot code"
         }

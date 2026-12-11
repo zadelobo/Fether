@@ -58,7 +58,6 @@ extension Font {
     static let fetherLabel = Font.fether(.footnote, size: 14, weight: .medium)
     static let fetherBody = Font.fether(.body, size: 17)
     static let fetherAction = Font.fetherMono(.subheadline, size: 14, weight: .semibold)
-    static let fetherTitle = Font.fether(.title3, size: 20, weight: .semibold)
     static let fetherDisplay = Font.fetherMono(.title, size: 28, weight: .bold)
 }
 
