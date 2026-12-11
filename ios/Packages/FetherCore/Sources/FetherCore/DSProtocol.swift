@@ -51,7 +51,7 @@ public enum DSWire {
         for i in 0..<4 { out.append(UInt8(truncatingIfNeeded: v >> (8 * UInt32(i)))) }
     }
 
-    static func readBE<T: FixedWidthInteger>(_ b: ArraySlice<UInt8>, _ at: Int, as: T.Type = T.self) -> T? {
+    static func readBE<T: FixedWidthInteger>(_ b: ArraySlice<UInt8>, _ at: Int) -> T? {
         let n = T.bitWidth / 8
         guard at >= b.startIndex, at + n <= b.endIndex else { return nil }
         var v: T = 0
