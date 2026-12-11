@@ -1,7 +1,0 @@
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-ctre_sim/
-networktables.json
-simgui*.json
