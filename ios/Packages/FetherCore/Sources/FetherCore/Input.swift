@@ -112,7 +112,7 @@ public struct NeutralLatch: Sendable {
     }
 }
 
-/// Thread-safe holder the UI writes to and the publish loop reads from.
+/// Thread-safe holder the UI writes to and the send loop reads from.
 public final class InputBox: @unchecked Sendable {
     private let lock = NSLock()
     private var value: InputSnapshot
