@@ -19,16 +19,9 @@ final class GamepadManager {
         let id: ObjectIdentifier
         let name: String
         let category: String
-        let supported: Bool
         let batteryLevel: Float?
         let charging: Bool
     }
-
-    /// Robot button numbers (1-based) for the fixed gamepad mapping, matching
-    /// WPILib's `XboxController` numbering for 1-10.
-    static let buttonNames = ["A / Cross", "B / Circle", "X / Square", "Y / Triangle",
-                              "Left bumper", "Right bumper", "View / Share", "Menu / Options",
-                              "Left stick press", "Right stick press", "Left trigger", "Right trigger"]
 
     private(set) var controllers: [ControllerInfo] = []
     /// The controller in use, or nil when none with an extended profile is connected.
@@ -108,7 +101,6 @@ final class GamepadManager {
             id: ObjectIdentifier(c),
             name: c.vendorName ?? "Controller",
             category: c.productCategory,
-            supported: c.extendedGamepad != nil,
             batteryLevel: battery.map { $0.batteryLevel },
             charging: battery?.batteryState == .charging || battery?.batteryState == .full)
     }

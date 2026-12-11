@@ -42,7 +42,7 @@ README.md describes setup, wire format, safety model. No screenshots, logos, or 
 1. Safety state is always legible at a glance: stopped, disabled, enabled, and disconnected must be unmistakable even in glare.
 2. Light, not flimsy: the brand idea is lightness, but controls must feel precise and trustworthy.
 3. The controls are the interface; chrome stays out of the driver's thumbs.
-4. One name everywhere: Fether in the app, repo, robot libraries and docs.
+4. One name everywhere: Fether in the app, repo, command-line tool and docs.
 
 ## Accessibility & Inclusion
 

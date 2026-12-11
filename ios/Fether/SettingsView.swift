@@ -1,5 +1,4 @@
 import SwiftUI
-import FetherCore
 
 struct SettingsTab: View {
     @Environment(AppModel.self) private var model
