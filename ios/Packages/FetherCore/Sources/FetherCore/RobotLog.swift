@@ -82,6 +82,11 @@ public struct LogBook: Sendable {
         }
     }
 
+    /// Adds a robot console line (already deduplicated by `DSConsoleDeduper`).
+    public mutating func appendRobot(_ level: LogLevel, _ text: String, at time: Date = Date()) {
+        append(.robot, level, text, time)
+    }
+
     public mutating func clear() { entries.removeAll() }
 
     private mutating func append(_ origin: LogEntry.Origin, _ level: LogLevel, _ text: String, _ time: Date) {

@@ -70,7 +70,7 @@ final class AppModel {
         }
     }
 
-    /// Shown in NT viewers as `Fether-<driverName>`.
+    /// Robot code sees this phone as a controller named `Fether-<driverName>`.
     var driverName: String {
         didSet {
             guard driverName != oldValue else { return }
@@ -95,12 +95,12 @@ final class AppModel {
     }
     /// What the phone is asking for. Never true while disconnected.
     private(set) var enabled = false
-    /// What the robot library reports it is honoring; nil until it reports (or if it has no Fether support).
+    /// What the robot reports it is honoring (from its Driver Station replies); nil until it replies.
     private(set) var robotState: RobotState?
-    /// Robot battery in volts; nil until a robot library that publishes it reports.
+    /// False when the robot replies but no robot program is running.
+    private(set) var robotCodeRunning = true
+    /// Robot battery in volts, from the robot's replies; nil until it reports one.
     private(set) var robotBattery: Double?
-    /// When the current connection became usable; drives the "robot not reporting" hint.
-    private(set) var connectedSince: Date?
     /// True once the driver has enabled in this app session; hides the gesture caption.
     private(set) var enabledThisSession = false
 
@@ -188,15 +188,6 @@ final class AppModel {
     var deadZone: Double {
         didSet { UserDefaults.standard.set(deadZone, forKey: Keys.deadZone); pushInput() }
     }
-    /// Send Driver Station packets so the phone enables the robot itself. Off when a
-    /// team runs the official Driver Station alongside (it would be blocked anyway).
-    var actAsDriverStation: Bool {
-        didSet {
-            guard actAsDriverStation != oldValue else { return }
-            UserDefaults.standard.set(actAsDriverStation, forKey: Keys.actAsDS)
-            rebuildSession()
-        }
-    }
     /// Control-press haptics. Enable and disable always buzz.
     var hapticsOn: Bool {
         didSet { UserDefaults.standard.set(hapticsOn, forKey: Keys.haptics) }
@@ -233,7 +224,7 @@ final class AppModel {
     /// Ignore touch input while a three-finger gesture is on the glass.
     @ObservationIgnored private var suppressTouch = false
 
-    private var session: DriveSession?
+    private var session: DriverStationSession?
     private var isActive = false
     /// Identifies the input device last used, to re-arm the zero latch when it changes.
     @ObservationIgnored private var lastDevice: String?
@@ -250,7 +241,8 @@ final class AppModel {
         static let deadZone = "deadZone"
         static let haptics = "haptics"
         static let coachSeen = "coachSeen"
-        static let actAsDS = "actAsDriverStation"
+        /// Removed setting ("Act as Driver Station"); deleted from old installs.
+        static let removedActAsDS = "actAsDriverStation"
     }
 
     init() {
@@ -260,7 +252,7 @@ final class AppModel {
         deadZone = defaults.object(forKey: Keys.deadZone) as? Double ?? 0.08
         hapticsOn = defaults.object(forKey: Keys.haptics) as? Bool ?? true
         coachSeen = defaults.bool(forKey: Keys.coachSeen)
-        actAsDriverStation = defaults.object(forKey: Keys.actAsDS) as? Bool ?? true
+        defaults.removeObject(forKey: Keys.removedActAsDS)
         gamepads.onInput = { [weak self] in self?.pushInput() }
     }
 
@@ -306,22 +298,28 @@ final class AppModel {
         session.suspend { Task { @MainActor in task.end() } }
     }
 
-    private func makeSession() -> DriveSession {
+    private func makeSession() -> DriverStationSession {
         let name = driverName.trimmingCharacters(in: .whitespaces)
-        let s = DriveSession(host: host.trimmingCharacters(in: .whitespaces),
-                             deviceName: name.isEmpty ? "iPhone" : name,
-                             actAsDriverStation: actAsDriverStation)
+        var descriptor = FetherGamepad.descriptor
+        descriptor.name = "Fether-\(name.isEmpty ? "iPhone" : name)"
+        let s = DriverStationSession(host: host.trimmingCharacters(in: .whitespaces), descriptors: [descriptor])
         s.onStateChange = { [weak self] state in
             Task { @MainActor in self?.apply(state) }
         }
-        s.onRobotState = { [weak self] state in
-            Task { @MainActor in self?.robotState = state }
+        // Replies arrive at 50 Hz; hop to the main actor only when what is shown changes.
+        let shown = StatusFilter()
+        s.onStatus = { [weak self] status in
+            let battery = status.batteryVolts.map { ($0 * 10).rounded() / 10 }
+            guard shown.changed(status.robotState, status.codeRunning, battery) else { return }
+            Task { @MainActor in
+                guard let self else { return }
+                self.robotState = status.robotState
+                self.robotCodeRunning = status.codeRunning
+                self.robotBattery = battery
+            }
         }
-        s.onRobotBattery = { [weak self] volts in
-            Task { @MainActor in self?.robotBattery = volts }
-        }
-        s.onRobotLog = { [weak self] lines in
-            Task { @MainActor in self?.log.ingest(lines) }
+        s.onConsole = { [weak self] level, text in
+            Task { @MainActor in self?.log.appendRobot(level, text) }
         }
         return s
     }
@@ -333,6 +331,7 @@ final class AppModel {
         connection = .disconnected
         if enabled { enabled = false; disableHaptic() }
         robotState = nil
+        robotCodeRunning = true
         robotBattery = nil
         if isActive {
             session = makeSession()
@@ -350,7 +349,6 @@ final class AppModel {
             if !wasConnected {
                 // The session disables on every (re)connect; mirror that in the UI.
                 enabled = false
-                connectedSince = Date()
                 robotState = nil
                 logApp(.info, "Connected to \(host)")
                 pushControl()
@@ -361,8 +359,8 @@ final class AppModel {
             connectingSince = nil
         }
         if !state.isConnected && wasConnected {
-            connectedSince = nil
             robotState = nil
+            robotCodeRunning = true
             robotBattery = nil
             enableProgress = nil
             if enabled { enabled = false; disableHaptic() }
@@ -428,6 +426,17 @@ final class AppModel {
                                          down: d.contains(.down), left: d.contains(.left))
         session.input.set(InputSnapshot(axes: [lw.x, lw.y, rw.x, rw.y], buttons: touch.buttons, pov: pov,
                                         source: .touch))
+    }
+}
+
+/// Remembers the last robot status shown, on the session queue.
+private final class StatusFilter: @unchecked Sendable {
+    private var last: (RobotState, Bool, Double?)?
+
+    func changed(_ state: RobotState, _ code: Bool, _ battery: Double?) -> Bool {
+        if let l = last, l.0 == state, l.1 == code, l.2 == battery { return false }
+        last = (state, code, battery)
+        return true
     }
 }
 

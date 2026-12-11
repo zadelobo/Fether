@@ -1,7 +1,7 @@
 import SwiftUI
 import FetherCore
 
-/// Robot console lines (from the robot library) interleaved with the app's own events.
+/// Robot console lines (prints, warnings and errors from robot code) interleaved with the app's own events.
 struct LogTab: View {
     @Environment(AppModel.self) private var model
     @AppStorage("logMinLevel") private var minLevelRaw = LogLevel.info.rawValue
