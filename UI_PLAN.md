@@ -24,6 +24,9 @@ The old drive screen, control bar, button grid, layout editor and sheets are bei
 | Settings tab | Host presets + custom host (lenient validation, inline error), driver name, dead zone, control-press haptics on/off, replay gesture tutorial, About (app version, wire-protocol version). |
 
 ## Wire / robot library change (battery)
+
+> Superseded: the NT4 topics and robot libraries were removed when the phone switched to the Driver Station protocol. Battery now comes from the robot's Driver Station status replies (see README, Driver Station protocol).
+
 - New topic `/Fether/robot/battery` (`double`, volts), published by the robot from `RobotController.getBatteryVoltage()` each period.
 - C++, Java and Python `FetherController` publish it, with tests. FetherCore subscribes and `AppModel.robotBattery` exposes it. The chip shows "—" when the robot doesn't publish it (older libraries).
 - Bands: at or above 12.0 V normal ink; 11.0 to 12.0 V amber; below 11.0 V scarlet with a warning mark.

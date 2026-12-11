@@ -1,50 +1,48 @@
 # Fether
 
-Drive an FRC Systemcore robot from an iPhone, with no Driver Station laptop: on-screen sticks and buttons, or a game controller plugged into the phone's USB port or paired over Bluetooth. The phone publishes driver input, a Teleop/Auto mode, and Enable requests to robot code over NetworkTables 4 (NT4), and shows the robot's state and log lines.
+Drive an FRC Systemcore robot from an iPhone, with no Driver Station laptop: on-screen sticks and buttons, or a game controller plugged into the phone's USB port or paired over Bluetooth.
 
-**The phone is the Driver Station.** With **Act as Driver Station** on (Settings, on by default), the app also sends the Driver Station's own control packets to the Systemcore (UDP 1110), so Enable on the phone enables WPILib and the motor controllers exactly as the official Driver Station would: `teleopPeriodic`, the command scheduler and Phoenix all behave normally. The packet format was decoded from captures of the official Driver Station; see [Driver Station packets](#driver-station-packets). Turn the setting off to keep using the official Driver Station for enable; then the phone's Enable only gates its own input (see [Using it in robot code](#using-it-in-robot-code)).
+**The phone is the Driver Station.** Fether speaks the official 2027 FIRST Driver Station protocol to the Systemcore, so robot code needs no changes: Enable on the phone enables WPILib and the motor controllers exactly as the Driver Station laptop would, the phone appears as an Xbox controller on port 0 (`XboxController(0)`, `CommandXboxController(0)`), and the robot's prints, warnings and errors show in the app's Log tab. Teleop and autonomous both work. The protocol was decoded from captures of the official Driver Station; see [Driver Station protocol](#driver-station-protocol).
 
 Intended use: practice, outreach demos and pit testing. Not competition: FMS supports only the official Driver Station.
 
 ```
-iPhone (Fether app) ──NT4 / WebSocket :5810──▶ Systemcore robot code
-                    ──DS control / UDP :1110──▶ MrcCommDaemon ──▶ WPILib enable + CAN motor enable
+iPhone (Fether app) ──control + joystick / UDP :1110──▶ MrcCommDaemon ──▶ WPILib (enable, mode, XboxController 0) + CAN motor enable
+                    ◀──status: state, battery, RTT ───
+                    ──descriptor / TCP :1740─────────▶
+                    ◀──console: prints, warnings ─────
 ```
 
 ## Getting started
 
-What you need: a Systemcore robot running WPILib 2027 robot code (C++, Java or Python), an iPhone on iOS 17 or later, and a Mac with Xcode to build the app. No Driver Station laptop.
+What you need: a Systemcore robot running WPILib 2027 robot code (C++, Java or Python), an iPhone on iOS 17 or later, and a Mac with Xcode to build the app. No Driver Station laptop, and nothing to add to your robot code.
 
-1. **Add Fether to your robot code.** Copy the `fether` folder for your language into your project: [`robot/cpp`](robot/cpp), [`robot/java`](robot/java) or [`robot/python`](robot/python) (`fether/` next to `robot.py`). Create one `CommandFetherController` and use it where you used your gamepad (`getLeftY()`, `button(1)`, and so on; see [Using it in robot code](#using-it-in-robot-code)). It reads zero unless the phone is connected and enabled, so leave the rest of your robot code as it is.
-2. **Deploy** as usual (`./gradlew deploy`, or `robotpy deploy`).
-3. **Build the app onto your iPhone.** On the Mac:
+1. **Robot code:** read the driver's controller as port 0, as you would with the official Driver Station (see [Using it in robot code](#using-it-in-robot-code)). Deploy as usual.
+2. **Build the app onto your iPhone.** On the Mac:
    ```bash
    brew install xcodegen
    cd ios && xcodegen && open Fether.xcodeproj
    ```
    In Xcode, select the Fether target, then under Signing & Capabilities pick your team and change the bundle identifier (`com.boscostixs.Fether`) to one your team owns, e.g. `org.team1234.Fether`. Plug in the iPhone and press Run. The first time, the iPhone asks you to trust the developer: Settings › General › VPN & Device Management.
-4. **Connect.** Close the official Driver Station if it is open (the robot listens to one Driver Station at a time). Join the robot's Wi-Fi on the iPhone, open Fether, and in Settings pick the **Systemcore AP** preset, or a Custom host with the robot's address. Allow Local Network access when iOS asks. The status pill turns to the round-trip time when connected.
-5. **Drive, wheels off the ground first.** Leave **Act as Driver Station** on (Settings, the default). Pick Teleop, then press ENABLE on the Drive tab, or hold the phone sideways and swipe up with three fingers. To disable, press DISABLE or touch the screen with three fingers. Check every mechanism moves the right way before putting the robot on the floor.
+3. **Connect.** Close the official Driver Station if it is open (the robot listens to one Driver Station at a time). Join the robot's Wi-Fi on the iPhone, open Fether, and in Settings pick the **Systemcore AP** preset, or a Custom host with the robot's address. Allow Local Network access when iOS asks. The status pill turns to the round-trip time when connected.
+4. **Drive, wheels off the ground first.** Pick Teleop (or Auto), then press ENABLE on the Drive tab, or hold the phone sideways and swipe up with three fingers. To disable, press DISABLE or touch the screen with three fingers. Check every mechanism moves the right way before putting the robot on the floor.
 
 **If it doesn't move,** check in this order:
 
 - The status pill: no round-trip time means no connection. Check the host and that the phone is on the robot's network, and Local Network access (Settings › Privacy & Security › Local Network › Fether).
-- The **Log** tab: robot code's `phone.logInfo(...)` lines and the library's own events (phone connected, enabled, mode) show there. Log a reason from your robot code when something blocks driving; it is the fastest way to see what the robot thinks.
-- The official Driver Station is still connected: close it. The robot ignores a second Driver Station.
-- The robot state in the Drive tab stays "disabled" after ENABLE: is Act as Driver Station on? With it off, the official Driver Station must enable the robot.
+- The Drive tab says "No robot code": the robot program isn't running (crashed, or still starting). The **Log** tab shows its output, including tracebacks.
+- The official Driver Station is still connected: close it. The robot ignores a second Driver Station until the first has been silent for 5 s.
+- Robot code reads the wrong buttons: WPILib 2027 numbers buttons from 0, and the D-pad is buttons 11-14 (see the [controller mapping](#game-controllers-usb-and-bluetooth)).
 - Motors don't respond but the robot reports enabled: a CAN or vendor problem, not Fether. Check the robot's own logs (on community Raspberry Pi Systemcore images with a CAN FD HAT, the bus may come up as CAN FD and go bus-off: put `can_s0=classic 1000000` in the robot's `/etc/can_bus_mode` and reboot).
+- The robot was e-stopped by the official Driver Station (spacebar): the Systemcore keeps the e-stop until its daemon restarts (`sudo systemctl restart mrccomm`, or reboot). Fether never sends e-stop.
 
 ## Repository layout
 
 | Path | What it is |
 | --- | --- |
 | `ios/` | iPhone app (SwiftUI, iOS 17+). `project.yml` generates the Xcode project |
-| `ios/Packages/FetherCore/` | Swift package: NT4 client, MessagePack codec, input model. No UIKit, so it builds and tests on macOS and Linux |
-| `ios/Packages/FetherCore/Sources/fether-cli/` | Headless stand-in for the phone: publishes a scripted input pattern, for testing robot code without an iPhone |
-| `robot/cpp/` | `FetherController` / `CommandFetherController` for C++ plus an example robot project (WPILib 2027.0.0-alpha-8) |
-| `robot/java/` | The same for Java |
-| `robot/python/` | The same for RobotPy 2027.0.0a8 |
-| `tools/` | NT4 test server and a robot status watcher (Python, `pip install pyntcore`) |
+| `ios/Packages/FetherCore/` | Swift package: the Driver Station protocol (`DSProtocol`, `DSConsole`), `DriverStationSession`, and the input model. No UIKit, so it builds and tests on macOS and Linux |
+| `ios/Packages/FetherCore/Sources/fether-cli/` | Headless stand-in for the phone: acts as the Driver Station and sends a scripted input pattern, for testing robot code without an iPhone |
 
 ## Driver Station protocol
 
@@ -123,66 +121,20 @@ Five layers, each independent of the others:
 
 ## Using it in robot code
 
-Copy the `fether` folder for your language into your project. Swap it in for a gamepad:
-
-```java
-// Java
-private final CommandFetherController phone = new CommandFetherController();
-drive.arcadeDrive(-phone.getLeftY(), -phone.getRightX());
-phone.button(1).whileTrue(intake.run());
-```
-
-```cpp
-// C++
-fether::CommandFetherController m_phone;
-m_drive.ArcadeDrive(-m_phone.GetLeftY(), -m_phone.GetRightX());
-m_phone.Button(1).WhileTrue(m_intake.Run());
-```
+Nothing Fether-specific: the phone is an Xbox controller on Driver Station port 0, and Enable, mode and match state come through WPILib as usual. Use `XboxController(0)` or `CommandXboxController(0)` (or `Gamepad(0)`) in C++, Java or Python, with WPILib 2027's 0-based button numbers. For example, in RobotPy 2027 (verified on hardware):
 
 ```python
-# Python
-self.phone = CommandFetherController()
-self.drive.arcade_drive(-self.phone.get_left_y(), -self.phone.get_right_x())
-self.phone.button(1).while_true(self.intake.run())
+self.xbox = wpilib.XboxController(0)
+self.pad = commands2.button.CommandXboxController(0)
+self.pad.a().while_true(self.intake.run_intake())
+
+def teleop_periodic(self):
+    self.drive.arcade_drive(-self.xbox.get_left_y(), -self.xbox.get_right_x())
 ```
 
-With Act as Driver Station on, WPILib is enabled by the phone, so normal robot code works: `teleopPeriodic`, default commands and button bindings run as they would with the official Driver Station, and `FetherController` is just a gamepad that reads zero unless the phone is connected and enabled.
+`print`/`System.out`/`std::cout` lines and `DriverStation.reportWarning`/`reportError` show in the app's Log tab, as they would in the official Driver Station. Triggers are analog when a game controller drives and 0 or 1 from the touch pad. See [Game controllers](#game-controllers-usb-and-bluetooth) for the full mapping.
 
-With the setting off, the official Driver Station owns WPILib's enabled state, so run your drive logic from the phone's state instead:
-
-```java
-@Override public void robotPeriodic() {
-  CommandScheduler.getInstance().run();
-  if (phone.isTeleop()) drive.arcadeDrive(-phone.getLeftY(), -phone.getRightX());
-  else drive.stopMotor();
-}
-// Commands: phone.autonomous().whileTrue(autoCommand);  phone.teleop(), phone.enabled()
-phone.logInfo("Intake jammed");   // shows in the app's Robot log
-```
-
-**With the setting off, commands bound to the phone must call `ignoringDisable(true)`** (`IgnoringDisable(true)` in C++, `ignoring_disable(True)` in Python). WPILib itself stays disabled, and the command scheduler cancels any command that does not run when disabled, so `phone.button(1).whileTrue(intake.run())` does nothing without it. Default commands have the same rule. The example projects show the pattern.
-
-`FetherController` has no dependency beyond ntcore. `CommandFetherController` adds `button(n)` and `connected()` Triggers and needs the Commands V2 vendordep (C++/Java) or the `commands2` component (Python). API: `getRawAxis(int)`, `getRawButton(int)` (1-based; zero unless `isEnabled()`), `isConnected()`, `isEnabled()`, `isTeleop()`, `isAutonomous()`, `getMode()`, `logDebug/logInfo/logWarn/logError(String)`, `getLeftX/LeftY/RightX/RightY()`, `getButtonCount()`, `getSource()`, `getMicrosSinceHeartbeat()`. Out-of-range indexes and short arrays read as zero; nothing throws.
-
-The example projects drive arcade-style from the phone (button 1 = half speed) and publish `/FetherDemo/PhoneConnected`, `InputSource`, `HeartbeatAgeMs`, `MotorOutputs` and `RobotPose` for Elastic or AdvantageScope. They write motor outputs to variables, because WPILib 2027 has no built-in PWM motor classes: replace the two lambdas with your vendor's motor controllers.
-
-### Building and testing the robot projects
-
-C++ and Java need JDK 25 (the WPILib 2027 installer provides it). Set your team number in `.wpilib/wpilib_preferences.json` before deploying; builds work without one.
-
-```bash
-cd robot/java && ./gradlew build
-```
-
-```bash
-cd robot/cpp && ./gradlew installSystemCoreToolchain && ./gradlew build
-```
-
-```bash
-cd robot/python && python -m robotpy sync && python -m pytest tests && python -m robotpy sim
-```
-
-On Linux, RobotPy 2027 alpha wheels require glibc 2.41 (Ubuntu 25.04 or newer); macOS and Windows are unaffected.
+Two things the Systemcore does that robot code should know about: if the phone stops sending, the motors are cut within about 0.2 s but WPILib keeps reporting enabled, with the last joystick values, for 5 s; and when robot code restarts, Fether disables, so the driver enables again on purpose.
 
 ## The iPhone app
 
@@ -225,7 +177,7 @@ Hold the phone **sideways for the controller** and **upright for the panel**. Ro
 **Panel (portrait).** Three tabs:
 
 - **Drive:** ENABLE and DISABLE side by side (the one in effect is lit), Teleop / Auto, what the robot reports, link, battery and host, and the connected game controller with a live view of its input. Changing mode while enabled disables the robot; enable again.
-- **Log:** lines from `phone.logInfo(...)` and the library's own events (phone connected or lost, enabled, mode), plus the app's events. Minimum level, app events on or off, wrap, pause, clear and Share.
+- **Log:** the robot's console (prints, warnings, errors and WPILib alerts), plus the app's events. Minimum level, app events on or off, wrap, pause, clear and Share.
 - **Settings:** host presets or a custom address, driver name, stick dead zone, control-press haptics, replay the gesture tutorial, and version info.
 
 In portrait the touch pad isn't on screen, so touch input reads neutral; a game controller still drives. Losing the connection, a reconnect, locking the phone, switching apps, or a mode change all drop back to disabled.

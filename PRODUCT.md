@@ -12,7 +12,7 @@ FRC team drivers and pit crew (students) holding an iPhone (sideways to drive, u
 
 ## Product Purpose
 
-Fether drives an FRC Systemcore robot from an iPhone: on-screen sticks and buttons, or a USB/Bluetooth game controller. The phone publishes driver input, a Teleop/Auto mode, and Enable requests to robot code over NetworkTables 4, and shows robot state and log lines. Success: a driver connects, enables, and drives with confidence, and can disable instantly.
+Fether drives an FRC Systemcore robot from an iPhone: on-screen sticks and buttons, or a USB/Bluetooth game controller. The phone is the robot's Driver Station: it speaks the official FRC Driver Station protocol, enables the robot in Teleop or Auto, appears to robot code as an Xbox controller, and shows robot state, battery and console lines. Success: a driver connects, enables, and drives with confidence, and can disable instantly.
 
 ## Positioning
 
@@ -20,14 +20,14 @@ A tether to the robot that weighs almost nothing: no Driver Station laptop, just
 
 ## Operating Context
 
-iPhone only, iOS 17+. Landscape is the controller; portrait is the control panel. Local network to the robot (NT4 over WebSocket, port 5810). Intended for practice, outreach and pit testing. Not competition (FMS supports only the official Driver Station). The phone does not enable WPILib itself; robot-side `FetherController` gates input on the phone's Enable and mode.
+iPhone only, iOS 17+. Landscape is the controller; portrait is the control panel. Local network to the robot (Driver Station protocol: UDP 1110, TCP 1740). Intended for practice, outreach and pit testing. Not competition (FMS supports only the official Driver Station). Robot code needs no changes: it reads `XboxController(0)`.
 
 ## Capabilities and Constraints
 
 - Screens: landscape controller (fixed gamepad, status corners, edge glow for safety state, three-finger enable/disable gestures, first-run gesture tutorial); portrait panel with Drive, Log and Settings tabs. A game controller is mirrored live on both.
 - Safety-critical affordances (Enable/Disable, connection state) must never be ambiguous or decoratively obscured.
 - No existing logo, app icon, or Assets.xcassets; no launch screen beyond the empty default.
-- Naming: the product name is **Fether** (not "Feather"). The codebase was renamed from PhoneDrive to Fether everywhere, including the `/Fether/...` NT topics, the `FetherController` robot libraries, and the CLI. Robots running an older library must be updated.
+- Naming: the product name is **Fether** (not "Feather"). The codebase was renamed from PhoneDrive to Fether everywhere. The NT4 `/Fether/...` topics and the `FetherController` robot libraries were later replaced by the Driver Station protocol; robot code that used them should switch to `XboxController(0)`.
 
 ## Brand Commitments
 

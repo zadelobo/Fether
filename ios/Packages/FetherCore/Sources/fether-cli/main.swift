@@ -13,7 +13,7 @@ import FetherCore
 //   then the D-pad in 8 directions. Each step is printed, to compare with what robot code sees.
 //   --enable enables the robot 0.3 s after each connect.
 //   --ds is accepted and ignored: the CLI always acts as the Driver Station now.
-//   --name is accepted and ignored (it named the NT4 client).
+//   --name is accepted and ignored.
 //   Connection, robot state and robot console lines are printed as they arrive.
 
 var host = "127.0.0.1"
