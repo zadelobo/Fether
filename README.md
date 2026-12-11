@@ -46,57 +46,80 @@ What you need: a Systemcore robot running WPILib 2027 robot code (C++, Java or P
 | `robot/python/` | The same for RobotPy 2027.0.0a8 |
 | `tools/` | NT4 test server and a robot status watcher (Python, `pip install pyntcore`) |
 
-## Wire format
+## Driver Station protocol
 
-The app publishes four topics at 50 Hz. Robot code never needs to read them directly; use `FetherController`.
+The phone speaks the official 2027 FIRST Driver Station protocol to the Systemcore's `MrcCommDaemon`, so the robot treats it exactly like the Driver Station laptop. It was decoded on 2026-12-10 from captures of Driver Station **2027.0.0-alpha-8** (macOS) talking to a Pi 5 Systemcore image (Limelight OS 2027.0.0-beta15, RobotPy 2027.0.0a7), then checked field by field: against what WPILib on the robot reported (a probe robot program), against the daemon's own decode log ("Control Data Changed: Enabled, Mode, EStop, ..."), and by sending crafted packets and watching both. **Confirmed** fields were checked that way; **inferred** ones were seen in captures but their meaning was not proven. Captured fixtures, with their decoded values, are in `ios/Packages/FetherCore/Tests/FetherCoreTests/Fixtures/ds_captures.json`.
 
-| Topic | NT type | Content |
+Two connections: UDP 1110 for control and status, 50 Hz each way, and TCP 1740 for the console stream and joystick descriptors. Robot code is not involved: the daemon hands everything to WPILib.
+
+### Control packet: DS to robot, UDP 1110, every 20 ms
+
+| Bytes | Content | |
 | --- | --- | --- |
-| `/Fether/axes` | `double[]` | `[leftX, leftY, rightX, rightY]`, each -1 to 1. Y is negative when pushed forward, like `XboxController.getLeftY()` |
-| `/Fether/buttons` | `boolean[]` | 12, in a fixed Xbox order for touch and game controllers alike: A, B, X, Y, L1/LB, R1/RB, Back, Start, L3, R3, L2/LT, R2/RT. Element 0 is button 1. The touch pad has no Back, Start, L3 or R3 and sends them false |
-| `/Fether/pov` | `int` | D-pad as a WPILib POV angle: 0 up, 90 right, 180 down, 270 left, diagonals 45/135/225/315, -1 released. Read it with `getPOV()` (`get_pov()` in Python) or the `POVUp/Right/Down/Left` triggers on the command controller. A robot library that predates this topic ignores it |
-| `/Fether/heartbeat` | `int` | Increments on every publish |
-| `/Fether/source` | `string` | `touch` or `gamepad` |
-| `/Fether/mode` | `string` | `teleop` or `auto` |
-| `/Fether/enabled` | `boolean` | The driver's Enable request. Always false after a (re)connect |
+| 0-1 | Sequence number, big endian | confirmed |
+| 2 | `0x02` | inferred (version) |
+| 3 | Control: bits 0-1 **mode** (`1` auto, `2` teleop, `3` utility, `0` none), `0x04` **Enabled**, `0x08` FMS attached, `0x10` timed match, `0x80` **e-stop**. E-stop latches in the daemon until it restarts (`systemctl restart mrccomm`); restarting robot code does not clear it | confirmed |
+| 4 | The official DS sends `0x40` (bits 5-6 have no visible effect). `0x04` **restarts robot code**, `0x08` **reboots the Systemcore** | `0x40` inferred; request bits confirmed earlier |
+| 5-14 | Zero | |
+| 15 | `0x02` (the DS sends `0x00` in its first few packets) | inferred |
+| 16-23 | Sender timestamp, microseconds, big endian | confirmed |
+| 24-27 | CRC-32C of the tagged body (byte 32 on), little endian; zero-body CRC is 0 | confirmed |
+| 28-31 | CRC-32C of bytes 0-27, little endian. The daemon drops packets that fail either CRC | confirmed |
+| 32... | Tags, each `[length][id][payload]` with length counting id + payload | confirmed |
 
-The robot library publishes two topics back, which the app reads:
+Tags in the control packet:
 
-| Topic | NT type | Content |
+- **`0x2c` joystick**, one per joystick, in slot order (the first is port 0): `[axis mask][int16 BE per set bit][touchpad count][touchpad records][button bytes]`. Axis values are value × 32767, read back by WPILib as value / 32767 clamped to ±1 (triggers 0 to 1). The touchpad count byte gives the number of 4-byte records that follow (a DualSense sends 2, zero-filled; values above 2 make the daemon drop the joystick). Every remaining byte carries 4 buttons, most significant byte first: high nibble = buttons available, low nibble = pressed, so the last byte is buttons 0-3. WPILib's available-buttons mask and maximum index follow from the high nibbles. All confirmed by sending crafted values. A gamepad's D-pad is sent as buttons, not POVs; how POVs are encoded is not known
+- **`0x32` time**, every 0.5 s: 8 bytes, the DS's microsecond clock. The robot echoes it in status tag `0x33`, which gives the round-trip time. Confirmed
+
+### Status packet: robot to DS, UDP 1110, one reply per control packet
+
+| Bytes | Content | |
 | --- | --- | --- |
-| `/Fether/robot/state` | `string` | `disabled`, `teleop` or `auto`: what the robot is honoring right now |
-| `/Fether/robot/log` | `string[]` | Newest 50 log lines, oldest first, each `<seq>\t<level>\t<text>` with level `debug`, `info`, `warn` or `error` |
-| `/Fether/robot/battery` | `double` | Battery volts from `RobotController.getBatteryVoltage()`, rounded to 0.01 and republished at most twice a second while a phone is connected. Override with `setBatteryVoltageSupplier` (`SetBatteryVoltageSource` in C++, `set_battery_voltage_supplier` in Python). The app shows `--` when a robot library doesn't publish it |
+| 0-1 | Sequence number of the control packet it answers | confirmed |
+| 2 | `0x02` | |
+| 3 | The daemon's effective control byte (same bits as above; e-stop stays set while latched; FMS and timed match are not echoed) | confirmed |
+| 4 | Status: `0x20` robot code running (`0x00` with no robot program); `0x40` and `0x01` also set while running | `0x20` confirmed, others inferred |
+| 15 | The control byte as robot code last acknowledged it (`0x00` with no program) | confirmed |
+| 16-19 | CRC-32C of the body (byte 24 on), little endian | confirmed |
+| 20-23 | CRC-32C of bytes 0-19, little endian | confirmed |
+| 24... | Tags, same framing | confirmed |
 
-The phone appears in NT viewers as `Fether-<driver name>`.
+Status tags: `0x33` time echo (the echoed `0x32` value, then the robot's estimate of DS time), confirmed; `0x35` battery, first 16 bits big endian in millivolts (it reads 7.9-10.6 V on the test robot and sags when the motor controllers boot), **inferred**: this Pi image has no battery sense in WPILib, so it could not be checked against `RobotController.getBatteryVoltage()`; `0x34` CPU % (float) and memory totals, and `0x37` an 8-byte signed value of a few milliseconds, both inferred and unused.
 
-### Driver Station packets
+### Console and descriptors: TCP 1740
 
-With Act as Driver Station on, the app sends this 32-byte packet to the robot's UDP port 1110 on every tick (`DriverStationPacket` in FetherCore). It is the packet the official Driver Station 2027.0.0-alpha-8 sends; the encoder reproduces captured packets byte for byte, and each field below was confirmed against `MrcCommDaemon`'s own decode log on a Systemcore (Limelight OS 2027.0.0-beta15).
+Each message is `[u16 length BE][tag][payload]`, length counting tag + payload; an empty message is a keepalive, sent every 2 s by both sides.
 
-| Bytes | Content |
-| --- | --- |
-| 0-1 | Sequence number, big endian |
-| 2 | `0x02` |
-| 3 | Control flags: `0x02` always, `0x04` **Enabled**, `0x08` FMS attached, `0x10` timed match, `0x01` changes the mode |
-| 4 | Mode in bits 5-6 (`0x20` auto, `0x40` teleop, `0x60` utility) plus request bits: `0x04` restarts robot code, `0x08` **reboots the Systemcore**. Fether never sets the request bits |
-| 5-14 | Zero |
-| 15 | `0x02` |
-| 16-23 | Sender timestamp, microseconds, big endian |
-| 24-27 | Zero |
-| 28-31 | CRC-32C of bytes 0-27, little endian. The daemon drops packets that fail it |
+| Tag | Direction | Content | |
+| --- | --- | --- | --- |
+| `0xfe` | DS to robot | Hello, no payload, sent first. Without it the robot still sends prints and errors, but not alerts or version info | confirmed |
+| `0x12` | DS to robot | Joystick descriptors: `[count]`, then per joystick in slot order `[isGamepad][gamepadType][supportedOutputs][name length][name]` (the `MRC_JoystickDescriptor` fields in WPILib's `mrclib/DsComms.h`; `gamepadType` is `GenericHID.HIDType`, outputs the `SupportedOutputs` bits). Count 0 clears them; a count that doesn't match is ignored. Descriptors stay on the robot after the DS leaves | confirmed |
+| `0x1b` | DS to robot | `0x02`, every 10 s | inferred (liveness) |
+| `0x0c` | robot to DS | Print: `[f32 robot time][u16 sequence][UTF-8 text]`, one line per message. Unicode and lines over 1 KB arrive intact | confirmed |
+| `0x0b` | robot to DS | Warning or error: `[f32 time][u16 sequence][u16][i32 code][u8 flags][u16 length + details][u16 length + location][u16 length + call stack]`; flags bit 0 = error | layout confirmed; error bit inferred (RobotPy 2027.0.0a7 sends `reportError` as a warning) |
+| `0x17` | robot to DS | Alert text: `[u64 alert id][text]`, e.g. "Joystick axis 6 on port 0 not available" | confirmed |
+| `0x18`, `0x19` | robot to DS | Alert state and alert name (`DriverStation/1/joystick0AxisUnavailable`) | inferred |
+| `0x1a`, `0x1c`, `0x13`, `0x15` | robot to DS | Terminal control text, version info ("WPILib 2027.0.0a7 (Python)"), and two unknown | inferred |
 
-Enabled goes out only on ticks where the phone's Enable is on and the NT4 publish of the same tick succeeded. The daemon disables the robot 125 ms after the last packet, and while one sender is active it ignores any other ("Blocking colliding packet"), so the phone and an official Driver Station cannot both drive the robot; close one of them.
+Print and warning sequence numbers are separate counters owned by the daemon: they keep counting across TCP reconnects and robot-code restarts, so the app deduplicates by them. Lines printed while no DS is connected are mostly not replayed.
+
+### Daemon behavior
+
+- **125 ms watchdog**: 125 ms after the last control packet the daemon disables the motor controllers ("Watchdog timeout in daemon"). Measured: with `fether-cli` killed mid-drive, the drive motor's output went to 0 V within 0.17-0.21 s (three runs, ±0.1 s sampling) and the wheel stopped within 0.3 s
+- **5 s disconnect**: WPILib's `isEnabled()` and `isDSAttached()` stay true until 5 s after the last packet, and **joystick values are never zeroed**: robot code keeps reading the last values. The motor cut-off above is what stops the robot, so robot code that does something besides driving CAN motors when "enabled" sees a 5 s window
+- **One Driver Station at a time**: a packet from a different source address or port is dropped ("Blocking colliding packet") until the current sender has been silent for 5 s. Fether always sends from UDP port 1150, so a restarted app takes over at once
+- **Robot-code restarts keep Enabled**: the daemon keeps a robot enabled while robot code restarts, so the new program starts enabled. Fether disables when the code-running bit clears, as the official DS does
 
 ## Safety model
 
 Five layers, each independent of the others:
 
-1. **Robot-side watchdog.** If `heartbeat` has not changed for 250 ms, `isConnected()` goes false and every axis and button reads zero/false. Staleness is measured by robot-side receive time (an NT value listener, with a poll-time backstop), so it does not depend on the phone's clock or on how often robot code calls the library
-2. **App lifecycle.** When the app leaves the foreground (call, notification shade, Control Center, app switch), it publishes zeros once, stops publishing and closes the socket
+1. **The Systemcore's own Driver Station timeout.** `MrcCommDaemon` cuts the motor controllers 125 ms after the phone's last control packet, whatever robot code does. Measured: `fether-cli` killed mid-drive with no disabled packet, the drive motor's output was 0 V within 0.17-0.21 s and the wheel stopped within 0.3 s (three runs). This replaces the robot libraries' 250 ms input watchdog: robot code itself keeps seeing the last joystick values and stays "enabled" for 5 s (see [Daemon behavior](#daemon-behavior)), so this layer acts at the motors, not in robot code
+2. **App lifecycle.** When the app leaves the foreground (call, notification shade, Control Center, app switch), it sends one disabled packet with zeroed joystick, stops sending and closes both connections
 3. **Neutral latch.** After every (re)connect, and whenever the input device changes (controller plugged in, touch/controller switch), the app sends zeros until the driver's input has been neutral once. A stick or trigger held through a reconnect cannot move the robot
-4. **The Systemcore's own Driver Station timeout.** With Act as Driver Station on, `MrcCommDaemon` disables WPILib and the CAN motor heartbeat 125 ms after the phone's last control packet, whatever robot code does. Measured on hardware: killing the phone mid-drive left the robot disabled within 0.5 s, wheels coasting to a stop
-5. **Enable is explicit and short-lived.** The app publishes `enabled = false` after every (re)connect, when the app leaves the foreground, and when the mode changes; a missing `enabled` topic reads as disabled on the robot. The robot library returns zero for every axis and button unless the phone is connected and enabled. Disable is the only stop: there is no e-stop latch
+4. **Enabled only while the robot answers.** Enabled goes out only while the robot's status replies are arriving (within 250 ms); after 500 ms without one the app counts the link as lost. Measured with a fake robot: Enabled stops going out within 0.35 s of the replies stopping. This replaces "Enabled only while this tick's NT4 publish succeeded"
+5. **Enable is explicit and short-lived.** Enable is forced off after every (re)connect, a lost link, the app leaving the foreground, a mode change, and when robot code stops or restarts (the daemon itself would keep the robot enabled into the next program). The encoder cannot express FMS attached, timed match, e-stop, or the restart-code and reboot requests; a test checks every combination. Disable is the only stop: there is no e-stop, because the Systemcore's e-stop latches until its daemon is restarted
 
 ## Using it in robot code
 
@@ -213,56 +236,54 @@ Plug a controller into the iPhone's USB-C port (or Lightning through Apple's Lig
 
 iOS gives apps no raw USB HID access, so a generic USB gamepad that iOS itself does not recognize (most DirectInput or "PC" pads) cannot be used by this or any App Store app. With several controllers connected, the one touched last drives.
 
-Controller mapping (buttons 1-10 match WPILib `XboxController` numbering):
+Robot code sees the phone as one Xbox controller on port 0 (`XboxController(0)`, `CommandXboxController(0)`), named `Fether-<driver name>`, whatever is driving it. Button numbers are WPILib 2027's, which start at 0:
 
-| Robot button | Xbox | PlayStation |
-| --- | --- | --- |
-| 1 | A | Cross |
-| 2 | B | Circle |
-| 3 | X | Square |
-| 4 | Y | Triangle |
-| 5 | LB | L1 |
-| 6 | RB | R1 |
-| 7 | View | Create/Share |
-| 8 | Menu | Options |
-| 9 | Left stick press | L3 |
-| 10 | Right stick press | R3 |
-| 11 | Left trigger past 50% | L2 past 50% |
-| 12 | Right trigger past 50% | R2 past 50% |
-| POV | D-pad | D-pad |
+| WPILib 2027 | Xbox | PlayStation | Touch pad |
+| --- | --- | --- | --- |
+| Axis 0, 1 (left X, Y) | Left stick | Left stick | Left stick |
+| Axis 2, 3 (right X, Y) | Right stick | Right stick | Right stick |
+| Axis 4, 5 (left, right trigger, 0 to 1) | LT, RT (analog) | L2, R2 (analog) | L2, R2 (0 or 1) |
+| Button 0 A | A | Cross | A |
+| Button 1 B | B | Circle | B |
+| Button 2 X | X | Square | X |
+| Button 3 Y | Y | Triangle | Y |
+| Button 4 View | View | Create/Share | - |
+| Button 6 Menu | Menu | Options | - |
+| Button 7, 8 (left, right stick) | Stick presses | L3, R3 | - |
+| Button 9, 10 (left, right bumper) | LB, RB | L1, R1 | L1, R1 |
+| Button 11-14 (D-pad up, down, left, right) | D-pad | D-pad | D-pad |
 
-The Home/Guide button is reserved by iOS and is never delivered to apps.
+Button 5 (Xbox/Guide) is never pressed: iOS reserves the Home/Guide button. The D-pad is buttons, as the official Driver Station sends a gamepad's D-pad; there is no POV.
 
 ## Testing without an iPhone
 
-`fether-cli` runs the same Swift NT4 client as the app:
+`fether-cli` runs the same Driver Station session as the app. Close the official Driver Station first.
 
 ```bash
 cd ios/Packages/FetherCore && swift build && swift test
 ```
 
 ```bash
-.build/debug/fether-cli --host 127.0.0.1 --seconds 10 --pattern sweep
+.build/debug/fether-cli --host 172.30.0.1 --seconds 10 --pattern drive --enable
 ```
 
-`--enable` enables the robot after connecting and `--mode auto` selects autonomous. Robot state and log lines are printed as they arrive. `--pattern hold` holds full forward (the neutral latch keeps it at zero), `--drop-after S` kills the process mid-drive with no zero frame, to exercise the robot watchdog. `tools/watch_robot_status.py` prints the example robot's connection state as it changes.
+`--enable` enables the robot 0.3 s after connecting and `--mode auto` selects autonomous. Connection, robot state (with no robot code, e-stop and battery) and robot console lines are printed as they arrive. Patterns: `sweep`, `drive` (sticks only), `hold` (full forward; the neutral latch keeps it at zero), `zero`, and `inputs`, which steps through every axis, trigger, button and D-pad direction alone and prints each step, to compare with what robot code reads. `--drop-after S` kills the process mid-drive with no disabled packet, to exercise the robot's timeout. `--ds` and `--name` are accepted and ignored.
 
 ## Verification status
 
 | Component | How it was verified |
 | --- | --- |
-| FetherCore (NT4, MessagePack, time sync, reconnect, neutral latch) | 28 unit tests (including enable on the wire, robot log and battery decoding), including the NT4 spec's example frame; live against ntcore 2026.2.2 (Python) and the 2027.0.0-alpha-8 C++, Java and Python robot servers: NT4 4.1 negotiated, 50.0 Hz, 22 ms worst gap |
-| C++ / Java / Python robot libraries | 7 / 6 / 6 tests against real alpha-8 ntcore, including a real-clock watchdog test; C++ also cross-compiled for Systemcore |
-| End to end (each language) | Robot sim + `fether-cli`: connected within one loop; killing the client zeroes the robot 250-260 ms later |
-| Enable / mode / log / battery (robot side) | C++ 13 test cases and Java 14 tests pass, including battery publishing. Python 17 tests pass against RobotPy 2027.0.0a7 ntcore (in the 2026dev robot project), including a failing battery source not breaking input. The earlier live runs (Python example in WPILib sim driven by `fether-cli`) predate the removal and should be repeated |
-| iOS app (`ios/Fether/`) | Builds for the Simulator and an iPhone 16 Pro. Screenshots checked on iPhone SE (Simulator): portrait panel; landscape controller in coach, disabled and enabled states. Installed and launched on a physical iPhone. **Not yet verified by hand:** the three-finger gestures, haptics, real rotation, the gamepad mirror, and a live robot connection |
-| Systemcore hardware (Pi 5 community image, Limelight OS 2027.0.0-beta15, RobotPy 2027.0.0a7, swerve on Phoenix 6 26.70) | The iPhone app (iPhone 16 Pro) with Act as Driver Station, no official Driver Station: enabled and drove the robot, wheels up. `fether-cli --ds` on the same robot: encoders measured 0.93 m/s against a 1.0 m/s cap, and killed mid-drive with no zero frame the robot was disabled within 0.5 s. Driver Station packet encoder: 4 tests against captured packets. **Not yet verified:** Auto mode on hardware, driving on the floor, an official (non-Pi) Systemcore |
-
-Findings from building against 2027 alpha-8 that affect any NT code: `wpi::nt::Now()`, `NetworkTablesJNI.now()` and `ntcore._now()` count **nanoseconds** (microseconds through 2026); and in a Java test JVM, NT listeners stop firing on instances created after another instance is closed (hence the watchdog's poll-time backstop).
+| Driver Station protocol | Decoded from captures of the official Driver Station 2027.0.0-alpha-8 and confirmed against a probe robot program, the daemon's decode log and crafted packets (see [Driver Station protocol](#driver-station-protocol)). 10 unit tests against the captured fixtures: control packets rebuilt byte for byte, status and console frames parsed, and no input can set the request or e-stop bits |
+| `DriverStationSession` | 6 tests against a fake robot on localhost: 50 Hz, RTT, enable gating when replies stop, reconnect stays disabled, robot code stopping disables, suspend sends a disabled zero packet and stops, the neutral latch, console lines delivered once |
+| Systemcore hardware (Pi 5 community image, Limelight OS 2027.0.0-beta15, RobotPy 2027.0.0a7, swerve on Phoenix 6 26.70), wheels up, no official Driver Station | A stock robot program with no Fether code (`CommandXboxController(0)`, arcade drive on the four drive Krakens), driven by `fether-cli`: every axis, both triggers, every button and all 8 D-pad directions read correctly through `XboxController`; teleop drove the motors (±2.5 V, ±3.3 rot/s at a 0.2 duty cap); **autonomous ran** (`autonomousPeriodic` at 50 Hz, motor driven); prints and warnings arrived in the console stream; a robot-code restart showed "no robot code", left the robot disabled, and the console followed the new program; killed mid-drive, motor output 0 V within 0.21 s. `fether-cli` reruns within 5 s are accepted (fixed UDP port) |
+| iOS app (`ios/Fether/`) | Builds for the Simulator with no new warnings. In the iOS Simulator against the robot: connected ("Live · 1 ms"), robot state and battery shown; sent to the background and back within 2 s, it stopped sending (the daemon's watchdog fired), then reconnected without being blocked. **Not verified by hand:** enabling from the app, the Log tab with robot lines, backgrounding while enabled, a controller plugged in mid-drive, the three-finger gestures, haptics, and the app on a physical iPhone with this protocol |
+| Not verified at all | Driving on the floor; an official (non-Pi) Systemcore; a real battery reading checked against a meter; Driver Station versions other than 2027.0.0-alpha-8 |
 
 ## Open questions
 
 - Systemcore's address on the robot radio network (verify on hardware; the AP default is `172.30.0.1`)
-- The Driver Station packet comes from an alpha Driver Station and a beta Systemcore image; a later release may change it. If Enable stops working after an update, capture the official Driver Station again and compare with the table above
-- Bytes 2, 15 and the `0x02` control flag are sent as the official Driver Station sends them; their meaning is not known
+- The protocol comes from an alpha Driver Station and a beta Systemcore image; a later release may change it. If the robot stops responding after an update, capture the official Driver Station again and compare with [Driver Station protocol](#driver-station-protocol) (the fixtures and tests make a diff easy)
+- Inferred fields: control bytes 2, 4 (`0x40`) and 15, status byte 4 bits other than `0x20`, the battery tag, the `0x1b` liveness message, and the warning/error flag. They are sent as the official Driver Station sends them
+- POV encoding: a gamepad's D-pad travels as buttons, so POVs were never seen; generic joysticks with hats would need it
+- WPILib simulation was not tried with this protocol, so the "This device" preset (Simulator + WPILib sim) may not connect
 - Distribution: TestFlight for the team, or a public App Store release
