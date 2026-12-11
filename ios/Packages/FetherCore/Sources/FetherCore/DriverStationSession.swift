@@ -10,8 +10,9 @@ import Darwin
 ///
 /// Safety, on top of the robot's own 125 ms Driver Station timeout:
 /// - Enabled goes out only while robot replies are arriving (`enableWindow`).
-/// - Every (re)connect, a lost connection and `suspend()` force enabled off and re-arm the
-///   neutral latch, so the driver must enable again and a held stick sends zero until released.
+/// - Every (re)connect, a lost connection, robot code stopping and `suspend()` force enabled off
+///   and re-arm the neutral latch, so the driver must enable again and a held stick sends zero
+///   until released. (The daemon itself keeps a robot enabled through a robot-code restart.)
 /// - The encoder cannot set the restart/reboot request bits, FMS, timed match or e-stop.
 ///
 /// All state lives on `queue`; public methods are safe to call from any thread.
@@ -182,7 +183,7 @@ public final class DriverStationSession: @unchecked Sendable {
         guard active, let s = DSStatus.parse(bytes) else { return }
         let now = MonotonicClock.nowMicros()
         lastReplyAt = now
-        lastStatus = s
+        defer { lastStatus = s }
         if let e = s.timeEcho, e.echoed > 0, Int64(e.echoed) <= now {
             rttMillis = Double(now - Int64(e.echoed)) / 1000
         }
@@ -191,6 +192,12 @@ public final class DriverStationSession: @unchecked Sendable {
             control.disable()
             latch.arm()
             onLog?("robot replying")
+        } else if let previous = lastStatus, previous.codeRunning, !s.codeRunning {
+            // Robot code stopped (crash, restart, deploy). Like the official Driver Station,
+            // don't carry Enabled over to the program that starts next.
+            control.disable()
+            latch.arm()
+            onLog?("robot code stopped: disabled")
         }
         let next = ConnectionState.connected(rttMillis: rttMillis)
         if next != state { setState(next) }

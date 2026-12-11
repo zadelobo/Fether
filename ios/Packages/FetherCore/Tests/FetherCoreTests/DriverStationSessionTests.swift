@@ -13,6 +13,7 @@ final class FakeRobot: @unchecked Sendable {
     var received: [[UInt8]] = []
     var consoleIn: [UInt8] = []
     var replying = true
+    var codeRunning = true
     var consoleClient: Int32 = -1
     let udp: Int32
     let tcp: Int32
@@ -52,7 +53,7 @@ final class FakeRobot: @unchecked Sendable {
         return UInt16(bigEndian: a.sin_port)
     }
 
-    static func status(sequence: UInt16, control: UInt8, echo: UInt64?) -> [UInt8] {
+    static func status(sequence: UInt16, control: UInt8, echo: UInt64?, codeRunning: Bool = true) -> [UInt8] {
         var body: [UInt8] = [3, 0x35, 0x1f, 0x40] // battery 8.0 V
         if let e = echo {
             body += [17, 0x33]
@@ -60,7 +61,7 @@ final class FakeRobot: @unchecked Sendable {
             DSWire.appendBE(e, to: &body)
         }
         var h = [UInt8](repeating: 0, count: 16)
-        h[0] = UInt8(sequence >> 8); h[1] = UInt8(sequence & 0xff); h[2] = 2; h[3] = control; h[4] = 0x61; h[15] = control
+        h[0] = UInt8(sequence >> 8); h[1] = UInt8(sequence & 0xff); h[2] = 2; h[3] = control; h[4] = codeRunning ? 0x61 : 0; h[15] = codeRunning ? control : 0
         DSWire.appendLE(DSWire.crc32c(body), to: &h)
         DSWire.appendLE(DSWire.crc32c(h), to: &h)
         return h + body
@@ -78,13 +79,13 @@ final class FakeRobot: @unchecked Sendable {
             }
             guard n > 0 else { return }
             let p = Array(buf[0..<n])
-            lock.lock(); received.append(p); let reply = replying; lock.unlock()
+            lock.lock(); received.append(p); let reply = replying; let code = codeRunning; lock.unlock()
             guard reply else { continue }
             var echo: UInt64?
             if let tags = DSWire.tags(p[32...]), let t = tags.first(where: { $0.id == 0x32 }) {
                 echo = DSWire.readBE(t.payload, t.payload.startIndex)
             }
-            let s = Self.status(sequence: UInt16(p[0]) << 8 | UInt16(p[1]), control: p[3], echo: echo)
+            let s = Self.status(sequence: UInt16(p[0]) << 8 | UInt16(p[1]), control: p[3], echo: echo, codeRunning: code)
             _ = s.withUnsafeBytes { b in
                 withUnsafePointer(to: &from) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                     sendto(udp, b.baseAddress, b.count, 0, $0, len)
@@ -113,6 +114,7 @@ final class FakeRobot: @unchecked Sendable {
     }
 
     func setReplying(_ r: Bool) { lock.lock(); replying = r; lock.unlock() }
+    func setCodeRunning(_ r: Bool) { lock.lock(); codeRunning = r; lock.unlock() }
     var packets: [[UInt8]] { lock.lock(); defer { lock.unlock() }; return received }
     var console: [UInt8] { lock.lock(); defer { lock.unlock() }; return consoleIn }
 
@@ -203,6 +205,26 @@ final class DriverStationSessionTests: XCTestCase {
         wait(for: [done], timeout: 2)
     }
 
+    func testRobotCodeStoppingDisables() {
+        let robot = FakeRobot(); defer { robot.close() }
+        let rec = Recorder()
+        let s = makeSession(robot, rec)
+        s.start()
+        wait("connected") { rec.connected }
+        s.control.set(ControlState(mode: .teleop, enabled: true))
+        wait("enabled on the wire") { robot.packets.last.map(enabledBit) ?? false }
+        robot.setCodeRunning(false)
+        wait("disabled on the wire") { !(robot.packets.last.map(enabledBit) ?? true) }
+        XCTAssertFalse(s.control.current.enabled)
+        robot.setCodeRunning(true)
+        Thread.sleep(forTimeInterval: 0.2)
+        XCTAssertFalse(robot.packets.suffix(5).contains(where: enabledBit), "stays disabled for the new program")
+        XCTAssertTrue(rec.connected)
+        let done = expectation(description: "suspended")
+        s.suspend { done.fulfill() }
+        wait(for: [done], timeout: 2)
+    }
+
     func testSuspendSendsDisabledZeroAndStops() {
         let robot = FakeRobot(); defer { robot.close() }
         let rec = Recorder()
@@ -217,8 +239,8 @@ final class DriverStationSessionTests: XCTestCase {
         let done = expectation(description: "suspended")
         s.suspend { done.fulfill() }
         wait(for: [done], timeout: 2)
+        wait("final disabled packet received", timeout: 1) { !(robot.packets.last.map(self.enabledBit) ?? true) }
         let last = robot.packets.last!
-        XCTAssertFalse(enabledBit(last))
         let tag = DSWire.tags(last[32...])!.first { $0.id == 0x2c }!.payload
         XCTAssertTrue(tag.dropFirst().prefix(12).allSatisfy { $0 == 0 }, "zero axes")
         let n = robot.packets.count

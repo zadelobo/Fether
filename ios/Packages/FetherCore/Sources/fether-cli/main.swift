@@ -5,9 +5,12 @@ import FetherCore
 // scripted input pattern as an Xbox controller in slot 0. Use it to test robot code without
 // an iPhone. Close the official Driver Station first: the robot listens to one at a time.
 //
-//   fether-cli [--host 127.0.0.1] [--seconds 5] [--pattern sweep|drive|hold|zero]
+//   fether-cli [--host 127.0.0.1] [--seconds 5] [--pattern sweep|drive|hold|zero|inputs]
 //              [--drop-after S]   (exit abruptly after S seconds, no disabled packet)
 //              [--mode teleop|auto] [--enable]
+//   --pattern inputs steps through every input alone, 0.4 s each (after 0.5 s neutral):
+//   left X, left Y, right X, right Y to +1 then -1, left and right trigger, the 10 buttons,
+//   then the D-pad in 8 directions. Each step is printed, to compare with what robot code sees.
 //   --enable enables the robot 0.3 s after each connect.
 //   --ds is accepted and ignored: the CLI always acts as the Driver Station now.
 //   --name is accepted and ignored (it named the NT4 client).
@@ -32,7 +35,7 @@ while let a = args.next() {
     case "--enable": enable = true
     case "--ds": break
     case "-h", "--help":
-        print("usage: fether-cli [--host H] [--seconds S] [--pattern sweep|drive|hold|zero] [--drop-after S] [--mode teleop|auto] [--enable]")
+        print("usage: fether-cli [--host H] [--seconds S] [--pattern sweep|drive|hold|zero|inputs] [--drop-after S] [--mode teleop|auto] [--enable]")
         exit(0)
     default:
         FileHandle.standardError.write(Data("unknown argument \(a)\n".utf8)); exit(2)
@@ -64,6 +67,29 @@ session.onStatus = { s in
 session.onConsole = { level, text in print("[robot \(level.label)] \(text)") }
 session.control.set(ControlState(mode: mode))
 
+/// One step of `--pattern inputs`: a name and the snapshot that holds just that input.
+let inputSteps: [(String, InputSnapshot)] = {
+    var steps: [(String, InputSnapshot)] = []
+    let names = ["left X", "left Y", "right X", "right Y"]
+    for (i, n) in names.enumerated() {
+        for v in [1.0, -1.0] {
+            var a = [0.0, 0, 0, 0]; a[i] = v
+            steps.append(("\(n) \(v > 0 ? "+1" : "-1")", InputSnapshot(axes: a, buttons: Array(repeating: false, count: 12))))
+        }
+    }
+    steps.append(("left trigger", InputSnapshot(buttons: Array(repeating: false, count: 12), triggers: [1, 0])))
+    steps.append(("right trigger", InputSnapshot(buttons: Array(repeating: false, count: 12), triggers: [0, 1])))
+    for (i, n) in ["A", "B", "X", "Y", "LB", "RB", "Back/View", "Start/Menu", "L3", "R3"].enumerated() {
+        var b = Array(repeating: false, count: 12); b[i] = true
+        steps.append((n, InputSnapshot(buttons: b, triggers: [0, 0])))
+    }
+    for pov in stride(from: 0, through: 315, by: 45) {
+        steps.append(("D-pad \(pov)°", InputSnapshot(buttons: Array(repeating: false, count: 12), pov: pov)))
+    }
+    return steps
+}()
+var lastStep = -1
+
 let start = Date()
 let inputTimer = DispatchSource.makeTimerSource(queue: .global())
 inputTimer.schedule(deadline: .now(), repeating: 0.02)
@@ -74,6 +100,15 @@ inputTimer.setEventHandler {
         session.input.set(InputSnapshot(axes: [0, -1, 0, 0], buttons: [true, false, false, false]))
     case "zero":
         session.input.set(.zero(buttonCount: 4, source: .touch))
+    case "inputs":
+        // Neutral between steps too, so every step starts from rest.
+        let k = Int((t - 0.5) / 0.4)
+        if t < 0.5 || k >= inputSteps.count || (t - 0.5).truncatingRemainder(dividingBy: 0.4) > 0.3 {
+            session.input.set(.zero(buttonCount: 12, source: .touch))
+        } else {
+            session.input.set(inputSteps[k].1)
+            if k != lastStep { lastStep = k; print(String(format: "[step %.2f] %@", Date().timeIntervalSince1970, inputSteps[k].0)) }
+        }
     case "drive":
         // Sticks only, no buttons (button A is often bound to an automatic action).
         // Neutral for 0.3 s for the latch, then forward/back and left/right on the left
