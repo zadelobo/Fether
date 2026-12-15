@@ -1,0 +1,46 @@
+{
+  "images": [
+    {
+      "idiom": "universal",
+      "filename": "LaunchBar@2x.png",
+      "scale": "2x",
+      "resizing": {
+        "mode": "9-part",
+        "center": {
+          "mode": "stretch",
+          "width": 1,
+          "height": 1
+        },
+        "cap-insets": {
+          "top": 6,
+          "left": 6,
+          "bottom": 6,
+          "right": 6
+        }
+      }
+    },
+    {
+      "idiom": "universal",
+      "filename": "LaunchBar@3x.png",
+      "scale": "3x",
+      "resizing": {
+        "mode": "9-part",
+        "center": {
+          "mode": "stretch",
+          "width": 1,
+          "height": 1
+        },
+        "cap-insets": {
+          "top": 9,
+          "left": 9,
+          "bottom": 9,
+          "right": 9
+        }
+      }
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

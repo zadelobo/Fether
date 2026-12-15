@@ -4,6 +4,7 @@ import FetherCore
 /// Vertical: the control panel. Drive, Log and Settings behind a drawn tab bar.
 struct PanelScreen: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @SceneStorage("panelTab") private var tab: PanelTab = .drive
 
     var body: some View {
@@ -24,10 +25,28 @@ struct PanelScreen: View {
                     }
                 }
                 .frame(maxHeight: .infinity)
+                .overlay {
+                    if let step = model.tour, let t = step.tab {
+                        PanelTour(step: step, tab: t).transition(.opacity)
+                    }
+                }
                 PanelTabBar(tab: $tab)
+                    .allowsHitTesting(model.tour == nil)
+            }
+            if model.tour == .turn {
+                TurnSidewaysView().transition(.opacity)
             }
         }
-        .onAppear { if let t = DebugPreview.tab { tab = t } }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: model.tour)
+        .onAppear {
+            // The panel is rebuilt on each turn upright, so this catches the first return from the controller.
+            if model.panelStartsOnDrive {
+                tab = .drive
+                model.panelStartsOnDrive = false
+            }
+            if let t = DebugPreview.tab { tab = t }
+        }
+        .onChange(of: model.tour, initial: true) { _, step in if let t = step?.tab { tab = t } }
     }
 }
 
@@ -127,14 +146,6 @@ struct DriveTab: View {
                     SectionLabel("Controller")
                     ControllerReadout()
                 }
-                VStack(spacing: 8) {
-                    SectionLabel("Troubleshooting")
-                    Text("This phone is the robot's Driver Station: it enables the robot and sends a controller, so no laptop is needed. If it won't connect or enable, close the official Driver Station first: a Systemcore listens to one at a time.")
-                        .font(.fetherLabel)
-                        .foregroundStyle(Theme.porcelainDim)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             }
             .padding(20)
         }
@@ -144,23 +155,38 @@ struct DriveTab: View {
 
 private struct StateHeadline: View {
     @Environment(AppModel.self) private var model
+    @State private var showHelp = false
 
     var body: some View {
         HStack(spacing: 14) {
-            StationMark(state: model.glow.mark, size: 22, color: model.glow.color)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.glow.title.uppercased())
-                    .font(.fetherDisplay)
-                    .fetherChromeType()
-                    .tracking(1.5)
-                    .foregroundStyle(model.glow.color)
-                Text(detail)
-                    .font(.fetherCaption)
-                    .foregroundStyle(Theme.porcelainDim)
+            HStack(spacing: 14) {
+                StationMark(state: model.glow.mark, size: 22, color: model.glow.color)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.glow.title.uppercased())
+                        .font(.fetherDisplay)
+                        .fetherChromeType()
+                        .tracking(1.5)
+                        .foregroundStyle(model.glow.color)
+                    Text(detail)
+                        .font(.fetherCaption)
+                        .foregroundStyle(Theme.porcelainDim)
+                }
+                Spacer(minLength: 0)
             }
-            Spacer()
+            .accessibilityElement(children: .combine)
+            Button {
+                showHelp = true
+            } label: {
+                Image(systemName: "questionmark.circle")
+                    .font(.system(.title3))
+                    .foregroundStyle(Theme.porcelainDim)
+                    .frame(width: Theme.minTouch, height: Theme.minTouch)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Troubleshooting")
         }
-        .accessibilityElement(children: .combine)
+        .sheet(isPresented: $showHelp) { TroubleshootingSheet() }
     }
 
     private var detail: String {
@@ -299,6 +325,59 @@ private struct ControllerReadout: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14)
             }
+        }
+    }
+}
+
+// MARK: Troubleshooting
+
+private struct TroubleshootingSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Troubleshooting")
+                    .font(.fetherHeadline)
+                    .foregroundStyle(Theme.porcelain)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("Done") { dismiss() }
+                    .font(.fetherAction)
+                    .fetherChromeType()
+                    .foregroundStyle(Theme.porcelain)
+                    .frame(minHeight: Theme.minTouch)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            Theme.hairline.frame(height: 1).padding(.top, 8)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("This phone is the robot's Driver Station: it enables the robot and sends a controller, so no laptop is needed.")
+                        .font(.fetherBody)
+                        .foregroundStyle(Theme.porcelain)
+                    item("Won't connect or enable",
+                         "Close the official Driver Station first: a Systemcore listens to one at a time.")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(20)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .background(Theme.enamel.ignoresSafeArea())
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Theme.enamel)
+    }
+
+    private func item(_ title: String, _ body: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionLabel(title)
+            Text(body)
+                .font(.fetherLabel)
+                .foregroundStyle(Theme.porcelainDim)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

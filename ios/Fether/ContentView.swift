@@ -15,7 +15,11 @@ struct ContentView: View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height || DebugPreview.forceLandscape
             ZStack {
-                if DebugPreview.forceLandscape {
+                if !model.onboarded && model.tour == nil {
+                    OnboardingView(landscape: landscape)
+                        .dynamicTypeSize(...Self.panelMaxType)
+                        .transition(.opacity)
+                } else if DebugPreview.forceLandscape {
                     // Screenshot aid for simulators that can't rotate: draw the controller sideways.
                     ControllerScreen()
                         .dynamicTypeSize(...Self.controllerMaxType)
@@ -41,7 +45,14 @@ struct ContentView: View {
                         .transition(.opacity)
                 }
             }
-            .onChange(of: landscape, initial: true) { _, l in model.touchVisible = l }
+            // Touch drives only from the controller, never from behind onboarding.
+            .onChange(of: landscape && model.onboarded, initial: true) { _, l in model.touchVisible = l }
+            // Turning sideways at any point in the tour ends it on the controller.
+            .onChange(of: landscape) { _, l in
+                if l, model.tour != nil {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { model.finishOnboarding() }
+                }
+            }
         }
         .onChange(of: model.gamepads.active?.id) { old, new in
             guard new == nil, old != nil else { return }
@@ -56,9 +67,16 @@ struct ContentView: View {
     }
 }
 
-/// DEBUG-only launch arguments for screenshots: `-forceLandscape`, `-previewTab <drive|log|settings>`, `-previewGlow <offline|connecting|disabled|pending|enabled>`.
+/// DEBUG-only launch arguments for screenshots: `-onboarding` (replay first launch), `-coach` (gesture tutorial), `-previewTour <drive|log|settings|turn>`, `-forceLandscape`, `-previewTab <drive|log|settings>`, `-previewGlow <offline|connecting|disabled|pending|enabled>`.
 enum DebugPreview {
     #if DEBUG
+    static let onboarding = ProcessInfo.processInfo.arguments.contains("-onboarding")
+    static let coach = ProcessInfo.processInfo.arguments.contains("-coach")
+    static let tour: TourStep? = {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-previewTour"), i + 1 < args.count else { return nil }
+        return TourStep.allCases.first { "\($0)" == args[i + 1] }
+    }()
     static let forceLandscape = ProcessInfo.processInfo.arguments.contains("-forceLandscape")
     static let tab: PanelTab? = {
         let args = ProcessInfo.processInfo.arguments
@@ -78,6 +96,9 @@ enum DebugPreview {
         }
     }()
     #else
+    static let onboarding = false
+    static let coach = false
+    static let tour: TourStep? = nil
     static let forceLandscape = false
     static let tab: PanelTab? = nil
     static let glow: Glow? = nil

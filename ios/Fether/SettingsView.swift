@@ -4,7 +4,6 @@ struct SettingsTab: View {
     @Environment(AppModel.self) private var model
     @State private var customHost = ""
     @State private var hostError: String?
-    @State private var tutorialQueued = false
     @FocusState private var focus: Field?
 
     private enum Field { case host, name, team }
@@ -107,17 +106,6 @@ struct SettingsTab: View {
                         Rule()
                         InkToggle(title: "Phone Haptics", isOn: $model.hapticsOn)
                     }
-                }
-
-                VStack(spacing: 8) {
-                    SectionLabel("Gestures")
-                    Button(tutorialQueued ? "Tutorial Plays in Landscape" : "Replay Gesture Tutorial") {
-                        model.coachSeen = false
-                        tutorialQueued = true
-                    }
-                    .buttonStyle(InkButtonStyle(height: 48))
-                    .frame(maxWidth: .infinity)
-                    note("Landscape: three fingers swipe up to enable. Touch with three fingers to disable.")
                 }
 
                 VStack(spacing: 8) {
