@@ -43,6 +43,7 @@ What you need: a Systemcore robot running WPILib 2027 robot code (C++, Java or P
 | `ios/` | iPhone app (SwiftUI, iOS 17+). `project.yml` generates the Xcode project |
 | `ios/Packages/FetherCore/` | Swift package: the Driver Station protocol (`DSProtocol`, `DSConsole`), `DriverStationSession`, and the input model. No UIKit, so it builds and tests on macOS and Linux |
 | `ios/Packages/FetherCore/Sources/fether-cli/` | Headless stand-in for the phone: acts as the Driver Station and sends a scripted input pattern, for testing robot code without an iPhone |
+| `worker/` | Cloudflare Worker and D1 schema for the adoption counter (see Adoption counting) |
 
 ## Driver Station protocol
 
@@ -207,6 +208,12 @@ Robot code sees the phone as one Xbox controller on port 0 (`XboxController(0)`,
 | Button 11-14 (D-pad up, down, left, right) | D-pad | D-pad | D-pad |
 
 Button 5 (Xbox/Guide) is never pressed: iOS reserves the Home/Guide button. The D-pad is buttons, as the official Driver Station sends a gamepad's D-pad; there is no POV.
+
+## Adoption counting
+
+Fether sends the program (FRC or FTC) and team number from Team Info to `worker/`, a Cloudflare Worker that stores one `(program, team, first_seen)` row per team in D1. That is the whole payload: no device ID, robot address, logs or IP address is stored, and Worker logging is off. The app sends it once Team Info has sat unchanged for 10 seconds, or at launch if the server doesn't have it yet, and remembers a successful send. On the robot's offline Wi-Fi the request just fails and is retried at the next launch. Settings › About carries the disclosure. Count teams with `SELECT program, count(*) FROM teams GROUP BY program` in the `fether-teams` D1 database.
+
+The counter is unauthenticated, so anyone can POST junk team numbers; treat the count as approximate.
 
 ## Testing without an iPhone
 

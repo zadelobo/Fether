@@ -20,6 +20,15 @@ enum Program: String, CaseIterable, Identifiable {
     /// Largest team number the program uses (FRC packs it into 10.TE.AM.2).
     static let maxFRCTeam = 25599
 
+    /// Largest team number the program uses; the adoption counter accepts exactly this range.
+    var maxTeam: Int { self == .frc ? Self.maxFRCTeam : 99999 }
+
+    /// The team number as an integer, or nil while the field is blank or out of range.
+    func validTeam(_ team: String) -> Int? {
+        guard let n = Int(team), (1...maxTeam).contains(n) else { return nil }
+        return n
+    }
+
     /// The robot's address on the program's radio, or nil while the team number isn't usable.
     /// FRC: team 1234 is 10.12.34.2. FTC: a Control Hub is always 192.168.43.1 over Wi-Fi Direct.
     func radioHost(team: String) -> String? {
@@ -95,6 +104,7 @@ final class AppModel {
             guard program != oldValue else { return }
             UserDefaults.standard.set(program.rawValue, forKey: Keys.program)
             adoptRadioHost()
+            scheduleAdoptionReport(after: .seconds(10))
         }
     }
 
@@ -104,11 +114,24 @@ final class AppModel {
             guard teamNumber != oldValue else { return }
             UserDefaults.standard.set(teamNumber, forKey: Keys.teamNumber)
             adoptRadioHost()
+            scheduleAdoptionReport(after: .seconds(10))
         }
     }
 
     /// The address the radio gives the robot, once Team Info is filled in.
     var radioHost: String? { program.radioHost(team: teamNumber) }
+
+    @ObservationIgnored private var adoptionTask: Task<Void, Never>?
+
+    /// Reports Team Info once it has sat unchanged for `delay`, so a half-typed number is never sent.
+    private func scheduleAdoptionReport(after delay: Duration) {
+        adoptionTask?.cancel()
+        adoptionTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            await AdoptionReporter.reportIfNeeded(program: program, team: teamNumber)
+        }
+    }
 
     /// Team Info fills in the address; the Systemcore AP row or a custom address can still override it.
     private func adoptRadioHost() {
@@ -324,6 +347,7 @@ final class AppModel {
     func activate() {
         guard !isActive else { return }
         isActive = true
+        scheduleAdoptionReport(after: .seconds(3))
         resetTouch()
         if session == nil { session = makeSession() }
         pushControl()

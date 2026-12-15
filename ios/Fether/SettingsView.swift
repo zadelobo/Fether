@@ -129,6 +129,7 @@ struct SettingsTab: View {
                         Rule()
                         ReadoutRow(label: "Ports") { value("UDP 1110 · TCP 1740") }
                     }
+                    note("Fether counts how many teams use it. Your program and team number are the only things it collects.")
                 }
             }
             .padding(20)
