@@ -248,9 +248,6 @@ struct CoachOverlay: View {
                     demo(up: true, color: Theme.green, title: "Enable", line: "Three fingers, swipe up")
                     demo(up: false, color: Theme.scarlet, title: "Disable", line: "Touch with three fingers")
                 }
-                Text("Works anywhere on the controller, even over the sticks.")
-                    .font(.fetherLabel)
-                    .foregroundStyle(Theme.porcelainDim)
                 Button("Got It", action: done)
                     .buttonStyle(InkButtonStyle())
                     .frame(width: 180)

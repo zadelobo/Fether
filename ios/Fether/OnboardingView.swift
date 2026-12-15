@@ -111,62 +111,6 @@ struct OnboardingView: View {
 
 }
 
-/// A phone outline that turns a quarter to the right, holds, and comes back.
-struct TurningPhone: View {
-    let animate: Bool
-
-    var body: some View {
-        Group {
-            if animate {
-                TimelineView(.animation) { ctx in
-                    let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.2) / 3.2
-                    phone(angle: angle(at: t))
-                        .opacity(t > 0.88 ? max(0, 1 - (t - 0.88) * 12) : min(1, t * 12))
-                }
-            } else {
-                phone(angle: 90)
-            }
-        }
-        .accessibilityHidden(true)
-    }
-
-    /// Over a 3.2 s loop (t in 0..<1): hold upright, turn, hold sideways; the loop restarts while faded.
-    private func angle(at t: Double) -> Double {
-        switch t {
-        case ..<0.2: return 0
-        case ..<0.45:
-            let p = (t - 0.2) / 0.25
-            return 90 * (p < 0.5 ? 2 * p * p : 1 - pow(-2 * p + 2, 2) / 2)
-        default: return 90
-        }
-    }
-
-    private func phone(angle: Double) -> some View {
-        let sideways = angle >= 90
-        return ZStack {
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(sideways ? Theme.porcelain : Theme.outline, lineWidth: 2)
-            RoundedRectangle(cornerRadius: 2)
-                .fill(Theme.outline)
-                .frame(width: 26, height: 4)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .padding(.top, 10)
-            if sideways {
-                // A hint of the sticks once it lands.
-                HStack(spacing: 34) {
-                    Circle().stroke(Theme.porcelainDim, lineWidth: 1.5).frame(width: 26)
-                    Circle().stroke(Theme.porcelainDim, lineWidth: 1.5).frame(width: 26)
-                }
-                .rotationEffect(.degrees(-90))
-                .transition(.opacity)
-            }
-        }
-        .frame(width: 92, height: 180)
-        .rotationEffect(.degrees(angle))
-        .animation(.easeOut(duration: 0.2), value: sideways)
-    }
-}
-
 /// "STEP n OF 3", a title and a line of explanation.
 struct OnboardingHeading: View {
     let step: Int
@@ -302,11 +246,10 @@ struct TurnSidewaysView: View {
                 FetherWordmark()
                 Spacer(minLength: 24)
                 TurningPhone(animate: !reduceMotion)
-                    .frame(height: 200)
                     .frame(maxWidth: .infinity)
                 Spacer(minLength: 24)
                 OnboardingHeading(step: 3, title: "Turn Sideways",
-                                  line: "Sideways is the controller. Turn upright any time to come back to these tabs.")
+                                  line: "The horizontal view gives you an on-screen controller. Turn the phone vertical at any time to come back to these tabs.")
                 Spacer(minLength: 24)
                 Button("Back") { model.tour = .settings }
                     .font(.fetherLabel)
