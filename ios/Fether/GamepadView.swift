@@ -243,7 +243,7 @@ private struct Pill: View {
         KeyFace(shape: Capsule(), pressed: pressed, scale: scale)
             .overlay(
                 Text(button.label)
-                    .font(.fetherMono(.headline, size: max(13, 64 * scale), weight: .semibold))
+                    .font(.fetherKey(max(13, 64 * scale)))
                     .foregroundStyle(pressed ? Theme.onAccent : Theme.porcelain)
             )
             .pressable(input) { input?.button(button, $0) }
@@ -263,7 +263,7 @@ private struct FaceKey: View {
         KeyFace(shape: Circle(), pressed: pressed, scale: scale)
             .overlay(
                 Text(button.label)
-                    .font(.fetherMono(.headline, size: max(13, 72 * scale), weight: .semibold))
+                    .font(.fetherKey(max(13, 72 * scale)))
                     .foregroundStyle(pressed ? Theme.onAccent : Theme.porcelainDim)
             )
             .pressable(input) { input?.button(button, $0) }

@@ -38,8 +38,12 @@
 	<string>Fether connects to your robot's NetworkTables server on the local network to send driver inputs.</string>
 	<key>UIAppFonts</key>
 	<array>
-		<string>Geist.ttf</string>
-		<string>GeistMono.ttf</string>
+		<string>IBMPlexSans-Regular.ttf</string>
+		<string>IBMPlexSans-Medium.ttf</string>
+		<string>IBMPlexSans-SemiBold.ttf</string>
+		<string>IBMPlexMono-Medium.ttf</string>
+		<string>IBMPlexMono-SemiBold.ttf</string>
+		<string>IBMPlexMono-Bold.ttf</string>
 	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
@@ -51,7 +55,7 @@
 		<key>UIColorName</key>
 		<string>LaunchBackground</string>
 		<key>UIImageName</key>
-		<string>LaunchMark</string>
+		<string>LogoMark</string>
 		<key>UIImageRespectsSafeAreaInsets</key>
 		<false/>
 	</dict>

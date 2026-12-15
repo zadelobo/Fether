@@ -8,6 +8,9 @@ struct ContentView: View {
     @State private var lostPad: String?
     @State private var lastPadName: String?
 
+    private static let controllerMaxType = DynamicTypeSize.xxxLarge
+    private static let panelMaxType = DynamicTypeSize.accessibility3
+
     var body: some View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height || DebugPreview.forceLandscape
@@ -15,13 +18,17 @@ struct ContentView: View {
                 if DebugPreview.forceLandscape {
                     // Screenshot aid for simulators that can't rotate: draw the controller sideways.
                     ControllerScreen()
+                        .dynamicTypeSize(...Self.controllerMaxType)
                         .frame(width: geo.size.height, height: geo.size.width)
                         .rotationEffect(.degrees(90))
                         .frame(width: geo.size.width, height: geo.size.height)
                 } else if landscape {
+                    // Fixed layout around the sticks: text grows with the user's size, up to a ceiling.
                     ControllerScreen()
+                        .dynamicTypeSize(...Self.controllerMaxType)
                 } else {
                     PanelScreen()
+                        .dynamicTypeSize(...Self.panelMaxType)
                 }
                 if let lostPad {
                     Text("Controller lost: \(lostPad). Touch controls are back.")

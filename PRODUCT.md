@@ -26,16 +26,19 @@ iPhone only, iOS 17+. Landscape is the controller; portrait is the control panel
 
 - Screens: landscape controller (fixed gamepad, status corners, edge glow for safety state, three-finger enable/disable gestures, first-run gesture tutorial); portrait panel with Drive, Log and Settings tabs. A game controller is mirrored live on both.
 - Safety-critical affordances (Enable/Disable, connection state) must never be ambiguous or decoratively obscured.
-- No existing logo, app icon, or Assets.xcassets; no launch screen beyond the empty default.
+- Logo: white and orange feather, supplied by the team (`fether-icon.svg`; derived assets in `branding/` and `ios/Fether/Assets.xcassets`).
+- Color: the Celsius palette (graphite ground `#16181D`, text `#E8EAED`). Orange belongs to the logo, app icon and launch screen only; the logo shown inside the app is the grayscale mark (`branding/fether-mark-gray.svg`). In-app accents and highlights (pressed, selected, tint) are grayscale or translucent; the only color in the UI is state (lime enabled, gold pending, coral disabled/fault, blue no link).
 - Naming: the product name is **Fether** (not "Feather"). The codebase was renamed from PhoneDrive to Fether everywhere. The NT4 `/Fether/...` topics and the `FetherController` robot libraries were later replaced by the Driver Station protocol; robot code that used them should switch to `XboxController(0)`.
 
 ## Brand Commitments
 
 Name: Fether. Concept: tether + feather (a light tether). No other binding assets, colors, or fonts.
 
+Typography: IBM Plex Sans for words, IBM Plex Mono for anything measured or stated (OFL, bundled in `ios/Fether/Fonts/`). Nine roles in `Theme.swift` (`fetherDisplay` through `fetherOverline`), all relative to system text styles so they follow Dynamic Type; the wide uppercase mono chrome is capped at `xxxLarge`, the landscape controller at `xxxLarge`, the portrait panel at `accessibility3`. Plex PostScript names are irregular (`IBMPlexSans-Medm`, `-SmBld`); use the role fonts, never `.custom` directly.
+
 ## Evidence on Hand
 
-README.md describes setup, wire format, safety model. No screenshots, logos, or marks exist. Do not fabricate user numbers or team names.
+README.md describes setup, wire format, safety model. The logo lives in `branding/`. Do not fabricate user numbers or team names.
 
 ## Product Principles
 

@@ -1,3 +1,15 @@
 # Asset provenance
 
-AppIcon.png and LaunchMark.svg: authored in this repo (2026-12-04) as SVG by script (feather-quill mark: porcelain ring, three right-angle barbs and a green quill on a #0E1013 ground), rasterized to 1024px with macOS Quick Look. No generative image model or stock source. Geometry is mirrored by `FetherMark` in Fether/Theme.swift.
+The logo is the team's own artwork, supplied as `fether-icon.svg` at the repo root (a white and orange feather on black).
+
+- `branding/fether-icon.svg`: the same geometry with the embedded C2PA metadata stripped. Master for the icon.
+- `branding/fether-mark.svg`: the mark alone on a transparent ground, tight viewBox. Also `LogoMark.imageset/LogoMark.svg`, used by the launch screen.
+- `branding/fether-mark-gray.svg`: the same mark in grayscale (`#E8EAED` and `#828A96`). Also `LogoMarkGray.imageset/LogoMarkGray.svg`, used by `FetherMark` in Fether/Theme.swift for every in-app appearance of the logo.
+- `branding/fether-icon-1024.png`: the App Store marketing icon, 1024x1024 sRGB PNG, opaque (no alpha), no rounded corners.
+- `AppIcon.appiconset`: `AppIcon.png` (any), `AppIcon-Dark.png` (mark on transparent, the system supplies the dark ground) and `AppIcon-Tinted.png` (grayscale). Xcode derives every device size from these.
+
+The PNGs were rasterized from the SVGs with AppKit. To regenerate, render the SVG to a 1024px bitmap and keep the "any" and tinted files opaque.
+
+## Color rule
+
+The logo's orange (`#FF9900`) and white are brand colors and appear only in the logo files, the app icon and the launch screen. In-app, the logo is the grayscale mark. Inside the app, accents and highlights are grayscale or translucent (`Theme.accent` is near-white ink). Signal colors are reserved for state. The rest of the palette is Celsius's (see `Theme.swift`).

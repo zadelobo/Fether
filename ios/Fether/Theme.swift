@@ -1,90 +1,109 @@
 import SwiftUI
 
-/// Graphite Instrument: graphite ground, hairline outlines, Geist for words and
-/// Geist Mono for anything measured. Controls are drawn, not filled; pressing
-/// floods them with ink. Color is reserved for state, so on the controller the
-/// enable glow is the only color on screen.
+/// Celsius palette (shared with the Celsius app): graphite drafting-paper ground,
+/// hairline borders. IBM Plex Sans for words and IBM Plex Mono for anything measured.
+/// Orange is brand only (the logo): in-app accents and highlights stay grayscale
+/// or translucent. Signal hues (lime, gold, coral, blue) are reserved for state,
+/// so on the controller the enable glow is the only state color on screen.
 enum Theme {
     // Ground
-    static let enamel = Color(red: 0.055, green: 0.063, blue: 0.075)       // #0E1013
-    static let enamelRaised = Color(red: 0.082, green: 0.094, blue: 0.114) // #15181D
-    static let enamelHigh = Color(red: 0.110, green: 0.125, blue: 0.149)   // #1C2026
+    static let enamel = Color(red: 0.086, green: 0.094, blue: 0.114)       // #16181D darkBg
+    static let enamelRaised = Color(red: 0.114, green: 0.125, blue: 0.149) // #1D2026 darkCard
+    static let enamelHigh = Color(red: 0.149, green: 0.165, blue: 0.192)   // #262A31 darkElevated
 
     // Ink
-    static let porcelain = Color(red: 0.910, green: 0.918, blue: 0.929)    // #E8EAED
-    static let porcelainDim = Color(red: 0.545, green: 0.573, blue: 0.612) // #8B929C, 6:1 on ground
-    static let hairline = Color.white.opacity(0.14)
+    static let porcelain = Color(red: 0.910, green: 0.918, blue: 0.929)    // #E8EAED textPrimary
+    static let porcelainDim = Color(red: 0.651, green: 0.678, blue: 0.722) // #A6ADB8 textSecondary
+    static let hairline = Color(red: 0.212, green: 0.231, blue: 0.267)     // #363B44 darkBorder
     /// Control outlines: brighter than a rule so shapes read under gym lights.
-    static let outline = Color.white.opacity(0.30)
+    static let outline = Color(red: 0.510, green: 0.541, blue: 0.588)      // #828A96 textMuted
 
-    /// The one interaction color: inverted ink. Pressed and selected things flip to it.
+    /// The one interaction color: inverted ink (grayscale, never orange). Pressed and selected things fill with it.
     static let accent = Color(red: 0.957, green: 0.961, blue: 0.969)       // #F4F5F7
     static let onAccent = enamel
 
     // State inks (only for state)
-    static let green = Color(red: 0.239, green: 0.859, blue: 0.518)        // enabled
-    static let amber = Color(red: 0.949, green: 0.694, blue: 0.204)        // pending / waiting
-    static let scarlet = Color(red: 1.000, green: 0.353, blue: 0.322)      // disabled / fault
-    static let blue = Color(red: 0.333, green: 0.584, blue: 1.000)         // no link
+    static let green = Color(red: 0.851, green: 0.867, blue: 0.573)        // #D9DD92 lime: enabled
+    static let amber = Color(red: 1.000, green: 0.824, blue: 0.561)        // #FFD28F gold: pending / waiting
+    static let scarlet = Color(red: 0.949, green: 0.475, blue: 0.420)      // #F2796B coral: disabled / fault
+    static let blue = Color(red: 0.498, green: 0.710, blue: 0.902)         // #7FB5E6: no link
 
     static let radius: CGFloat = 6
     static let gap: CGFloat = 12
     static let minTouch: CGFloat = 44
 }
 
-extension Font {
-    /// Geist for words.
-    static func fether(_ style: Font.TextStyle, size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .custom("Geist-\(face(weight))", size: size, relativeTo: style)
+extension View {
+    /// For wide uppercase mono chrome (state words, keys, segments, tab and section labels):
+    /// it follows Dynamic Type up to a ceiling, because these words must never wrap mid-word.
+    /// Body, data and label text have no ceiling here and keep scaling.
+    func fetherChromeType() -> some View {
+        dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
-
-    /// Geist Mono for anything measured: status, hosts, numbers, labels.
-    static func fetherMono(_ style: Font.TextStyle, size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .custom("GeistMono-\(face(weight))", size: size, relativeTo: style)
-    }
-
-    private static func face(_ weight: Font.Weight) -> String {
-        switch weight {
-        case .ultraLight, .thin, .light: return "Light"
-        case .medium: return "Medium"
-        case .semibold: return "SemiBold"
-        case .bold: return "Bold"
-        case .heavy, .black: return "ExtraBold"
-        default: return "Regular"
-        }
-    }
-
-    static let fetherCaption = Font.fetherMono(.caption, size: 12, weight: .medium)
-    static let fetherLabel = Font.fether(.footnote, size: 14, weight: .medium)
-    static let fetherBody = Font.fether(.body, size: 17)
-    static let fetherAction = Font.fetherMono(.subheadline, size: 14, weight: .semibold)
-    static let fetherDisplay = Font.fetherMono(.title, size: 28, weight: .bold)
 }
 
-/// The Fether mark: a quill anchored by a ring (the tether), barbs that bend at
-/// right angles like routed traces. One ink. Same geometry as the app icon.
+extension Font {
+    // IBM Plex, static files in Fonts/. Plex's PostScript names are irregular
+    // (Sans Medium is "IBMPlexSans-Medm"); a wrong name silently falls back to SF.
+    private static func sans(_ style: Font.TextStyle, _ size: CGFloat, _ weight: Font.Weight) -> Font {
+        let face: String
+        switch weight {
+        case .semibold, .bold: face = "IBMPlexSans-SmBld"
+        case .medium: face = "IBMPlexSans-Medm"
+        default: face = "IBMPlexSans"
+        }
+        return .custom(face, size: size, relativeTo: style)
+    }
+
+    private static func mono(_ style: Font.TextStyle, _ size: CGFloat, _ weight: Font.Weight) -> Font {
+        let face: String
+        switch weight {
+        case .bold, .heavy, .black: face = "IBMPlexMono-Bold"
+        case .semibold: face = "IBMPlexMono-SemiBold"
+        default: face = "IBMPlexMono-Medium"
+        }
+        return .custom(face, size: size, relativeTo: style)
+    }
+
+    // The type scale: nine roles, each one size and weight everywhere. Every role is
+    // relative to a text style, so all of them follow the user's Dynamic Type setting.
+    // Plex Sans for words, Plex Mono for anything measured or stated.
+    /// Big state word (DISABLED, ENABLED).
+    static let fetherDisplay = Font.mono(.title, 28, .bold)
+    /// Mode word and the Enable / Disable keys.
+    static let fetherTitle = Font.mono(.title2, 22, .bold)
+    /// Row and empty-state titles.
+    static let fetherHeadline = Font.sans(.headline, 17, .semibold)
+    /// Settings rows and prose.
+    static let fetherBody = Font.sans(.body, 17, .regular)
+    /// Measured values: host, battery, link, log lines, entered text.
+    static let fetherData = Font.mono(.subheadline, 15, .medium)
+    /// Field labels and short descriptions.
+    static let fetherLabel = Font.sans(.footnote, 14, .medium)
+    /// Buttons, segments and status words.
+    static let fetherAction = Font.mono(.subheadline, 15, .semibold)
+    /// Status hints, errors and log rows.
+    static let fetherCaption = Font.mono(.caption, 12, .medium)
+    /// Section and tab labels (uppercase, tracked). 11 pt is the iOS floor.
+    static let fetherOverline = Font.mono(.caption2, 11, .semibold)
+
+    /// The wordmark is part of the logo lockup.
+    static let fetherWordmark = Font.mono(.title3, 19, .semibold)
+
+    /// Fixed-size glyphs on the gamepad keys: they scale with the on-screen pad, not with text size.
+    static func fetherKey(_ size: CGFloat) -> Font {
+        .custom("IBMPlexMono-SemiBold", fixedSize: size)
+    }
+}
+
+/// The Fether mark: the app icon's feather in grayscale (LogoMarkGray), so no
+/// orange appears inside the app. The launch screen uses the full-color LogoMark.
 struct FetherMark: View {
     var body: some View {
-        Canvas { ctx, size in
-            let s = min(size.width, size.height) / 100
-            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * s, y: y * s) }
-            for (x, y, l) in [(42, 58, 14), (54, 46, 20), (66, 34, 14)] as [(CGFloat, CGFloat, CGFloat)] {
-                var p = Path()
-                p.move(to: pt(x, y - l))
-                p.addLine(to: pt(x, y))
-                p.addLine(to: pt(x + l, y))
-                ctx.stroke(p, with: .color(Theme.porcelain),
-                           style: StrokeStyle(lineWidth: 5 * s, lineCap: .butt, lineJoin: .miter))
-            }
-            var quill = Path()
-            quill.move(to: pt(30, 70))
-            quill.addLine(to: pt(78, 22))
-            ctx.stroke(quill, with: .color(Theme.green), style: StrokeStyle(lineWidth: 5 * s, lineCap: .butt))
-            let ring = Path(ellipseIn: CGRect(x: (22 - 6) * s, y: (78 - 6) * s, width: 12 * s, height: 12 * s))
-            ctx.stroke(ring, with: .color(Theme.porcelain), lineWidth: 4 * s)
-        }
-        .aspectRatio(1, contentMode: .fit)
-        .accessibilityHidden(true)
+        Image("LogoMarkGray")
+            .resizable()
+            .aspectRatio(1, contentMode: .fit)
+            .accessibilityHidden(true)
     }
 }
 
@@ -93,9 +112,10 @@ struct FetherWordmark: View {
         HStack(spacing: 8) {
             FetherMark().frame(width: 26, height: 26)
             Text("fether")
-                .font(.fetherMono(.title3, size: 19, weight: .semibold))
+                .font(.fetherWordmark)
                 .foregroundStyle(Theme.porcelain)
         }
+        .fetherChromeType()
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Fether")
     }
@@ -154,8 +174,9 @@ struct SectionLabel: View {
 
     var body: some View {
         Text(text.uppercased())
-            .font(.fetherMono(.caption, size: 11, weight: .semibold))
+            .font(.fetherOverline)
             .tracking(1.2)
+            .fetherChromeType()
             .foregroundStyle(Theme.porcelainDim)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
@@ -192,6 +213,7 @@ struct ReadoutRow<Trailing: View>: View {
             trailing
         }
         .padding(.horizontal, 14)
+        .padding(.vertical, 8)
         .frame(minHeight: Theme.minTouch)
         .accessibilityElement(children: .combine)
     }
@@ -250,6 +272,7 @@ struct InkButtonStyle: ButtonStyle {
             let pressed = configuration.isPressed
             configuration.label
                 .font(.fetherAction)
+                .fetherChromeType()
                 .foregroundStyle(pressed ? Theme.onAccent : Theme.porcelain)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -279,6 +302,7 @@ struct InkSegments<Value: Hashable>: View {
                 } label: {
                     Text(option.title)
                         .font(.fetherAction)
+                        .fetherChromeType()
                         .foregroundStyle(selected ? Theme.onAccent : Theme.porcelain)
                         .frame(maxWidth: .infinity, minHeight: height)
                         .background(selected ? Theme.accent : Color.clear)
