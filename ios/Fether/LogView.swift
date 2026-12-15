@@ -69,7 +69,7 @@ struct LogTab: View {
     private func chip(_ title: String, lit: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.fetherMono(.caption, size: 12, weight: .semibold))
+                .font(.fetherCaption)
                 .foregroundStyle(lit ? Theme.onAccent : Theme.porcelain)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 34)
@@ -88,7 +88,7 @@ struct LogTab: View {
 
     private func iconLabel(_ symbol: String) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 15, weight: .semibold))
+            .font(.system(.subheadline, weight: .semibold))
             .foregroundStyle(Theme.porcelain)
             .frame(width: Theme.minTouch, height: Theme.minTouch)
             .contentShape(Rectangle())
@@ -98,7 +98,7 @@ struct LogTab: View {
         VStack(spacing: 8) {
             StationMark(state: .idle, size: 14)
             Text("No log lines")
-                .font(.fetherMono(.body, size: 16, weight: .semibold))
+                .font(.fetherHeadline)
                 .foregroundStyle(Theme.porcelain)
             Text(model.connection.isConnected
                  ? "Nothing at this level yet. Pick a lower level above."
@@ -115,7 +115,7 @@ struct LogTab: View {
             Text(e.time, format: .dateTime.hour().minute().second())
                 .foregroundStyle(Theme.porcelainDim)
             Text(e.level.label)
-                .font(.fetherMono(.caption2, size: 11, weight: .bold))
+                .font(.fetherOverline)
                 .foregroundStyle(color(e.level))
                 .frame(width: 40, alignment: .leading)
             Text(e.origin == .app ? "app" : "bot")

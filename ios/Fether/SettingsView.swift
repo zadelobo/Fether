@@ -30,7 +30,7 @@ struct SettingsTab: View {
                                 .autocorrectionDisabled()
                                 .submitLabel(.done)
                                 .onSubmit(applyCustom)
-                                .font(.fetherMono(.body, size: 15))
+                                .font(.fetherData)
                             Button("Use", action: applyCustom)
                                 .buttonStyle(InkButtonStyle(height: 34))
                                 .disabled(customHost.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -134,12 +134,12 @@ struct SettingsTab: View {
     }
 
     private func value(_ text: String) -> some View {
-        Text(text).font(.fetherMono(.body, size: 15)).foregroundStyle(Theme.porcelain)
+        Text(text).font(.fetherData).foregroundStyle(Theme.porcelain)
     }
 
     private func note(_ text: String) -> some View {
         Text(text)
-            .font(.fether(.footnote, size: 13))
+            .font(.fetherLabel)
             .foregroundStyle(Theme.porcelainDim)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
@@ -181,7 +181,7 @@ private struct InkStepper: View {
         HStack(spacing: 0) {
             step("minus", -0.02).accessibilityLabel("Decrease")
             Text(String(format: "%.2f", value))
-                .font(.fetherMono(.body, size: 15, weight: .medium).monospacedDigit())
+                .font(.fetherData.monospacedDigit())
                 .foregroundStyle(Theme.porcelain)
                 .frame(width: 56)
             step("plus", 0.02).accessibilityLabel("Increase")
@@ -196,7 +196,7 @@ private struct InkStepper: View {
             value = min(max(((value + delta) * 50).rounded() / 50, 0), 0.30)
         } label: {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .bold))
+                .font(.system(.footnote, weight: .bold))
                 .foregroundStyle(Theme.porcelain)
                 .frame(width: 40, height: 36)
                 .contentShape(Rectangle())
@@ -209,7 +209,7 @@ private struct InkStepper: View {
 struct SelectedMark: View {
     var body: some View {
         Image(systemName: "checkmark")
-            .font(.system(size: 14, weight: .bold))
+            .font(.system(.subheadline, weight: .bold))
             .foregroundStyle(Theme.accent)
             .accessibilityLabel("Selected")
     }

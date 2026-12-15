@@ -68,17 +68,17 @@ struct StatusCluster: View {
                 HStack(spacing: 8) {
                     StationMark(state: model.glow.mark, size: 13, color: model.glow.color)
                     Text(headline)
-                        .font(.fetherMono(.subheadline, size: 15, weight: .semibold))
+                        .font(.fetherAction)
+                        .fetherChromeType()
                         .foregroundStyle(Theme.porcelain)
                 }
                 HStack(spacing: 14) {
                     Text(ping).foregroundStyle(Theme.porcelainDim)
                     BatteryReadout(volts: model.robotBattery)
                 }
-                .font(.fetherCaption.monospacedDigit())
+                .font(.fetherCaption)
             }
             .lineLimit(2)
-            .minimumScaleFactor(0.8)
         }
         .accessibilityElement(children: .combine)
     }
@@ -110,7 +110,7 @@ struct BatteryReadout: View {
     var body: some View {
         HStack(spacing: 4) {
             if let v = volts, v < 11 {
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10, weight: .bold))
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(.caption2, weight: .bold))
             }
             Text(volts.map { String(format: "%.1f V", $0) } ?? "-- V")
         }
@@ -141,19 +141,18 @@ struct ModeCluster: View {
             HStack(spacing: 10) {
                 if let pad = model.gamepads.active {
                     Image(systemName: "gamecontroller.fill")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(.subheadline, weight: .semibold))
                         .foregroundStyle(Theme.porcelain)
                         .accessibilityLabel("Driving with \(pad.name)")
                 }
                 Text(model.mode.title.uppercased())
-                    .font(.fetherMono(.title3, size: 22, weight: .bold))
+                    .font(.fetherTitle)
                     .tracking(1.5)
                     .foregroundStyle(Theme.porcelain)
                     .accessibilityLabel("Mode \(model.mode.title)")
             }
         }
         .lineLimit(2)
-        .minimumScaleFactor(0.8)
         .animation(.easeInOut(duration: 0.2), value: caption)
     }
 
@@ -212,7 +211,7 @@ struct CoachOverlay: View {
                 .frame(width: 170, height: 130)
             }
             Text(title.uppercased())
-                .font(.fetherMono(.headline, size: 17, weight: .bold))
+                .font(.fetherTitle)
                 .tracking(1.2)
                 .foregroundStyle(color)
             Text(line).font(.fetherLabel).foregroundStyle(Theme.porcelain)

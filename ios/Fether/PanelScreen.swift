@@ -53,7 +53,8 @@ private struct PanelHeader: View {
             HStack(spacing: 8) {
                 StationMark(state: model.glow.mark, size: 12, color: model.glow.color)
                 Text(model.glow.title)
-                    .font(.fetherMono(.footnote, size: 13, weight: .semibold))
+                    .font(.fetherAction)
+                    .fetherChromeType()
                     .foregroundStyle(Theme.porcelain)
             }
             .accessibilityElement(children: .combine)
@@ -75,10 +76,12 @@ private struct PanelTabBar: View {
                         // Selection is a rule of ink above the item, not a color.
                         (selected ? Theme.accent : Color.clear).frame(height: 2)
                         Image(systemName: t.symbol)
-                            .font(.system(size: 18, weight: selected ? .semibold : .regular))
+                            .font(.system(.headline, weight: selected ? .semibold : .regular))
+                            .fetherChromeType()
                             .frame(height: 22)
                         Text(t.title)
-                            .font(.fetherMono(.caption, size: 11, weight: .semibold))
+                            .font(.fetherOverline)
+                            .fetherChromeType()
                     }
                     .foregroundStyle(selected ? Theme.porcelain : Theme.porcelainDim)
                     .frame(maxWidth: .infinity, minHeight: 54, alignment: .top)
@@ -139,6 +142,7 @@ private struct StateHeadline: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.glow.title.uppercased())
                     .font(.fetherDisplay)
+                    .fetherChromeType()
                     .tracking(1.5)
                     .foregroundStyle(model.glow.color)
                 Text(detail)
@@ -180,7 +184,8 @@ private struct EnablePair: View {
                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.fetherMono(.title3, size: 22, weight: .bold))
+                .font(.fetherTitle)
+                .fetherChromeType()
                 .tracking(2)
                 .foregroundStyle(lit ? Theme.onAccent : Theme.porcelain)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -210,19 +215,19 @@ private struct RobotReadout: View {
     var body: some View {
         Plate {
             ReadoutRow(label: "Link") {
-                Text(link).font(.fetherMono(.body, size: 15, weight: .medium)).foregroundStyle(Theme.porcelain)
+                Text(link).font(.fetherData).foregroundStyle(Theme.porcelain)
             }
             Rule()
             ReadoutRow(label: "Robot reports") {
-                Text(robot).font(.fetherMono(.body, size: 15, weight: .medium)).foregroundStyle(Theme.porcelain)
+                Text(robot).font(.fetherData).foregroundStyle(Theme.porcelain)
             }
             Rule()
             ReadoutRow(label: "Battery") {
-                BatteryReadout(volts: model.robotBattery).font(.fetherMono(.body, size: 15, weight: .medium))
+                BatteryReadout(volts: model.robotBattery).font(.fetherData)
             }
             Rule()
             ReadoutRow(label: "Host") {
-                Text(model.host).font(.fetherMono(.body, size: 15)).foregroundStyle(Theme.porcelainDim)
+                Text(model.host).font(.fetherData).foregroundStyle(Theme.porcelainDim)
                     .lineLimit(1).truncationMode(.middle)
             }
         }
@@ -254,14 +259,14 @@ private struct ControllerReadout: View {
                         Image(systemName: "gamecontroller.fill")
                         Text(pad.name).lineLimit(1)
                     }
-                    .font(.fetherMono(.body, size: 15, weight: .medium))
+                    .font(.fetherData)
                     .foregroundStyle(Theme.porcelain)
                 }
                 if let level = pad.batteryLevel, level > 0 {
                     Rule()
                     ReadoutRow(label: "Controller battery") {
                         Text(pad.charging ? "Charging · \(Int(level * 100))%" : "\(Int(level * 100))%")
-                            .font(.fetherMono(.body, size: 15)).foregroundStyle(Theme.porcelain)
+                            .font(.fetherData).foregroundStyle(Theme.porcelain)
                     }
                 }
                 Rule()
@@ -275,7 +280,7 @@ private struct ControllerReadout: View {
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("No controller")
-                        .font(.fetherMono(.body, size: 15, weight: .semibold))
+                        .font(.fetherHeadline)
                         .foregroundStyle(Theme.porcelain)
                     Text("Connect a Bluetooth or USB controller to drive from this screen. Rotate to landscape for touch controls.")
                         .font(.fetherLabel)
