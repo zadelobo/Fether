@@ -17,10 +17,21 @@ struct RotationAnimationSuppressor: UIViewControllerRepresentable {
 
         override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
             super.viewWillTransition(to: size, with: coordinator)
+            // Switching animations off is app-wide, so it must always come back on: left off,
+            // sheets (the troubleshooting one) silently fail to present until the next rotation.
             UIView.setAnimationsEnabled(false)
-            coordinator.animate(alongsideTransition: nil) { _ in
+            let queued = coordinator.animate(alongsideTransition: nil) { _ in
                 UIView.setAnimationsEnabled(true)
             }
+            // A size change with no transition to ride (at launch, or returning from the
+            // background) never runs the completion above.
+            if !queued { UIView.setAnimationsEnabled(true) }
+        }
+
+        // Belt and braces: once the screen is up, animations are on.
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            UIView.setAnimationsEnabled(true)
         }
     }
 }

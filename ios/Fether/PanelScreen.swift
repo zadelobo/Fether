@@ -345,6 +345,8 @@ struct TroubleshootingButton: View {
 
 private struct TroubleshootingSheet: View {
     @Environment(\.dismiss) private var dismiss
+    /// Side margin for the header and body, so the text lines up under the title.
+    private static let inset: CGFloat = 28
 
     var body: some View {
         VStack(spacing: 0) {
@@ -360,8 +362,9 @@ private struct TroubleshootingSheet: View {
                     .foregroundStyle(Theme.porcelain)
                     .frame(minHeight: Theme.minTouch)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
+            // Clear of the sheet's rounded corners and the drag indicator.
+            .padding(.horizontal, Self.inset)
+            .padding(.top, 20)
             Theme.hairline.frame(height: 1).padding(.top, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -375,7 +378,8 @@ private struct TroubleshootingSheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(20)
+                .padding(.horizontal, Self.inset)
+                .padding(.vertical, 20)
             }
             .scrollIndicators(.hidden)
         }
