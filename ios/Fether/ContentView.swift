@@ -30,9 +30,13 @@ struct ContentView: View {
                     // Fixed layout around the sticks: text grows with the user's size, up to a ceiling.
                     ControllerScreen()
                         .dynamicTypeSize(...Self.controllerMaxType)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .transition(.opacity)
                 } else {
                     PanelScreen()
                         .dynamicTypeSize(...Self.panelMaxType)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .transition(.opacity)
                 }
                 if let lostPad {
                     Text("Controller lost: \(lostPad). Touch controls are back.")
@@ -45,6 +49,10 @@ struct ContentView: View {
                         .transition(.opacity)
                 }
             }
+            // iOS's rotation animation is off (RotationAnimationSuppressor); the screens crossfade instead.
+            // Each screen pins its size, so the one fading out keeps its old shape instead of reflowing.
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: landscape)
+            .background { RotationAnimationSuppressor().frame(width: 0, height: 0) }
             // Touch drives only from the controller, never from behind onboarding.
             .onChange(of: landscape && model.onboarded, initial: true) { _, l in model.touchVisible = l }
             // Turning sideways at any point in the tour ends it on the controller.

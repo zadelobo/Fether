@@ -36,6 +36,8 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Fether connects to your robot's NetworkTables server on the local network to send driver inputs.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>iOS shows Fether the Wi-Fi network name only with location access, so the controller can tell you when you're not on the robot's network. Fether never reads or stores where you are.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>IBMPlexSans-Regular.ttf</string>

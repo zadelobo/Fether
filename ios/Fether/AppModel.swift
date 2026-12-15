@@ -289,6 +289,13 @@ final class AppModel {
     // MARK: Input
 
     let gamepads = GamepadManager()
+    let wifi = WiFiMonitor()
+
+    /// Whether the phone's Wi-Fi looks like the robot's network, or nil when there's nothing to check.
+    var wifiMatches: Bool? {
+        guard case let .network(ssid) = wifi.reading else { return nil }
+        return WiFiMonitor.matches(ssid: ssid, host: host, program: program, team: teamNumber)
+    }
 
     /// A connected controller always drives; touch comes back when it disconnects.
     var usingGamepad: Bool { gamepads.active != nil }

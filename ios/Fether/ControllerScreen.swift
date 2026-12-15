@@ -56,35 +56,38 @@ struct ControllerScreen: View {
     }
 }
 
-/// Bottom-left: link state, round trip, robot battery.
+/// Bottom-left: link state, round trip, robot battery, and the troubleshooting button.
 struct StatusCluster: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+        VStack(alignment: .leading, spacing: 6) {
+            // On its own line so it never takes width from the headline. The negative
+            // padding lines the drawn circle up with the status mark below.
+            TroubleshootingButton()
+                .padding(.leading, -12)
             VStack(alignment: .leading, spacing: 6) {
-                if let hint = hint(now: ctx.date) {
-                    Text(hint)
-                        .font(.fetherCaption)
-                        .foregroundStyle(Theme.porcelainDim)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
                 HStack(spacing: 8) {
                     StationMark(state: model.glow.mark, size: 13, color: model.glow.color)
                     Text(headline)
                         .font(.fetherAction)
                         .fetherChromeType()
                         .foregroundStyle(Theme.porcelain)
+                        // One line always: shrink before wrapping (large text sizes, long states).
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
                 }
                 HStack(spacing: 14) {
                     Text(ping).foregroundStyle(Theme.porcelainDim)
                     BatteryReadout(volts: model.robotBattery)
                 }
                 .font(.fetherCaption)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
             }
-            .lineLimit(2)
+            .accessibilityElement(children: .combine)
+            NetworkLine()
         }
-        .accessibilityElement(children: .combine)
     }
 
     private var ping: String {
@@ -98,12 +101,78 @@ struct StatusCluster: View {
         }
         return model.glow.title
     }
+}
 
-    private func hint(now: Date) -> String? {
-        if let since = model.connectingSince, !model.connection.isConnected, now.timeIntervalSince(since) > 6 {
-            return "Check Wi-Fi and Local Network access"
+/// The Wi-Fi network the phone is on, amber when it doesn't look like the robot's.
+/// Tapping asks for location the first time (iOS needs it to show the name).
+/// On the controller and in the Drive tab's Robot section.
+struct NetworkLine: View {
+    @Environment(AppModel.self) private var model
+    var font: Font = .fetherCaption
+
+    var body: some View {
+        Button(action: model.wifi.tap) {
+            HStack(spacing: 4) {
+                Image(systemName: icon).font(.system(.caption2, weight: .bold))
+                Text(text)
+            }
+            .font(font)
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .contentShape(Rectangle())
         }
-        return nil
+        .buttonStyle(.plain)
+        .disabled(!tappable)
+        .accessibilityLabel(accessibilityText)
+        .onAppear(perform: model.wifi.start)
+        .onDisappear(perform: model.wifi.stop)
+    }
+
+    private var tappable: Bool {
+        switch model.wifi.reading {
+        case .notAsked, .hidden: return true
+        default: return false
+        }
+    }
+
+    private var wrong: Bool {
+        switch model.wifi.reading {
+        case .noWiFi: return true
+        case .network: return model.wifiMatches == false
+        default: return false
+        }
+    }
+
+    private var text: String {
+        switch model.wifi.reading {
+        case .notAsked: return "Show Wi-Fi Name"
+        case .hidden: return "Wi-Fi Name Hidden"
+        case .noWiFi: return "No Wi-Fi"
+        case let .network(ssid): return ssid
+        }
+    }
+
+    private var icon: String {
+        if wrong { return "wifi.exclamationmark" }
+        if case .hidden = model.wifi.reading { return "wifi.slash" }
+        return "wifi"
+    }
+
+    private var color: Color {
+        if wrong { return Theme.amber }
+        if case .network = model.wifi.reading { return Theme.porcelain }
+        return Theme.porcelainDim
+    }
+
+    private var accessibilityText: String {
+        switch model.wifi.reading {
+        case .notAsked: return "Show Wi-Fi network name"
+        case .hidden: return "Wi-Fi name hidden. Allow location in Settings to show it."
+        case .noWiFi: return "Not on Wi-Fi"
+        case let .network(ssid):
+            return wrong ? "Wi-Fi \(ssid). This doesn't look like the robot's network." : "Wi-Fi \(ssid)"
+        }
     }
 }
 

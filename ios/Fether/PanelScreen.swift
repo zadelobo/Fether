@@ -155,7 +155,6 @@ struct DriveTab: View {
 
 private struct StateHeadline: View {
     @Environment(AppModel.self) private var model
-    @State private var showHelp = false
 
     var body: some View {
         HStack(spacing: 14) {
@@ -174,19 +173,8 @@ private struct StateHeadline: View {
                 Spacer(minLength: 0)
             }
             .accessibilityElement(children: .combine)
-            Button {
-                showHelp = true
-            } label: {
-                Image(systemName: "questionmark.circle")
-                    .font(.system(.title3))
-                    .foregroundStyle(Theme.porcelainDim)
-                    .frame(width: Theme.minTouch, height: Theme.minTouch)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Troubleshooting")
+            TroubleshootingButton()
         }
-        .sheet(isPresented: $showHelp) { TroubleshootingSheet() }
     }
 
     private var detail: String {
@@ -261,6 +249,10 @@ private struct RobotReadout: View {
                 BatteryReadout(volts: model.robotBattery).font(.fetherData)
             }
             Rule()
+            ReadoutRow(label: "Wi-Fi") {
+                NetworkLine(font: .fetherData)
+            }
+            Rule()
             ReadoutRow(label: "Host") {
                 Text(model.host).font(.fetherData).foregroundStyle(Theme.porcelainDim)
                     .lineLimit(1).truncationMode(.middle)
@@ -331,6 +323,26 @@ private struct ControllerReadout: View {
 
 // MARK: Troubleshooting
 
+/// The ? that opens the troubleshooting sheet, on the Drive tab and the controller.
+struct TroubleshootingButton: View {
+    @State private var showHelp = false
+
+    var body: some View {
+        Button {
+            showHelp = true
+        } label: {
+            Image(systemName: "questionmark.circle")
+                .font(.system(.title3))
+                .foregroundStyle(Theme.porcelainDim)
+                .frame(width: Theme.minTouch, height: Theme.minTouch)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Troubleshooting")
+        .sheet(isPresented: $showHelp) { TroubleshootingSheet() }
+    }
+}
+
 private struct TroubleshootingSheet: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -356,6 +368,8 @@ private struct TroubleshootingSheet: View {
                     Text("This phone is the robot's Driver Station: it enables the robot and sends a controller, so no laptop is needed.")
                         .font(.fetherBody)
                         .foregroundStyle(Theme.porcelain)
+                    item("Stuck on connecting",
+                         "Join the robot's Wi-Fi, and make sure Fether has Local Network access in Settings > Privacy & Security > Local Network.")
                     item("Won't connect or enable",
                          "Close the official Driver Station first: a Systemcore listens to one at a time.")
                 }

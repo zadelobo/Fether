@@ -41,11 +41,16 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         NSLocalNetworkUsageDescription: "Fether connects to your robot's NetworkTables server on the local network to send driver inputs."
+        NSLocationWhenInUseUsageDescription: "iOS shows Fether the Wi-Fi network name only with location access, so the controller can tell you when you're not on the robot's network. Fether never reads or stores where you are."
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         GCSupportsControllerUserInteraction: true
         GCSupportedGameControllers:
           - ProfileName: ExtendedGamepad
+    entitlements:
+      path: Fether/Fether.entitlements
+      properties:
+        com.apple.developer.networking.wifi-info: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.boscostixs.Fether
