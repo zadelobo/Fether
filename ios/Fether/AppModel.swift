@@ -293,11 +293,14 @@ final class AppModel {
 
     /// Why the phone's Wi-Fi doesn't look like the robot's network, or nil when it does or there's nothing to check.
     var wifiWarning: WiFiMonitor.Warning? {
-        WiFiMonitor.warning(for: wifi.reading, host: host, program: program, team: teamNumber)
+        WiFiMonitor.warning(for: wifi.reading, host: host, program: program, team: teamNumber,
+                            driven: wifi.drivenNetworks)
     }
 
-    func apply(_ fix: WiFiMonitor.Fix) {
+    func applyWiFiFix(_ fix: WiFiMonitor.Fix) {
         switch fix {
+        case let .join(networks):
+            wifi.join(networks)
         case .useSystemcore:
             host = HostPreset.all[0].host
         case let .useRadio(p):
@@ -435,6 +438,7 @@ final class AppModel {
                 self.robotState = status.robotState
                 self.robotCodeRunning = status.codeRunning
                 self.robotBattery = battery
+                if DebugPreview.glow == nil, self.glow == .enabled { self.wifi.rememberDriven() }
             }
         }
         s.onConsole = { [weak self] level, text in

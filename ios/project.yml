@@ -50,6 +50,7 @@ targets:
     entitlements:
       path: Fether/Fether.entitlements
       properties:
+        com.apple.developer.networking.HotspotConfiguration: true
         com.apple.developer.networking.wifi-info: true
     settings:
       base:

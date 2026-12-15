@@ -134,11 +134,16 @@ struct NetworkLine: View {
                isPresented: Binding(get: { explaining != nil }, set: { if !$0 { explaining = nil } }),
                presenting: explaining) { shown in
             if let fix = shown.fix {
-                Button(fix.label) { model.apply(fix) }
+                Button(fix.label) { model.applyWiFiFix(fix) }
             }
             Button("OK", role: .cancel) {}
         } message: { shown in
             Text(shown.message)
+        }
+        .onChange(of: model.wifi.joinFailure) { _, failure in
+            guard let failure else { return }
+            explaining = WiFiMonitor.Warning(title: "Couldn't Join", message: failure)
+            model.wifi.joinFailure = nil
         }
         .onAppear(perform: model.wifi.start)
         .onDisappear(perform: model.wifi.stop)
@@ -155,6 +160,7 @@ struct NetworkLine: View {
     }
 
     private var tappable: Bool {
+        if model.wifi.joining != nil { return false }
         if warning != nil { return true }
         switch model.wifi.reading {
         case .notAsked, .hidden: return true
@@ -165,6 +171,7 @@ struct NetworkLine: View {
     private var wrong: Bool { warning != nil }
 
     private var text: String {
+        if let ssid = model.wifi.joining { return "Joining \(ssid)\u{2026}" }
         switch model.wifi.reading {
         case .notAsked: return "Show Wi-Fi Name"
         case .hidden: return "Wi-Fi Name Hidden"
@@ -186,6 +193,7 @@ struct NetworkLine: View {
     }
 
     private var accessibilityText: String {
+        if let ssid = model.wifi.joining { return "Joining Wi-Fi \(ssid)" }
         switch model.wifi.reading {
         case .notAsked: return "Show Wi-Fi network name"
         case .hidden: return "Wi-Fi name hidden. Allow location in Settings to show it."

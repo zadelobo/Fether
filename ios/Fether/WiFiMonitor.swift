@@ -20,6 +20,16 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
 
     private(set) var reading: Reading = .notAsked
 
+    /// Networks this phone has driven the robot on, most recent first.
+    private(set) var drivenNetworks: [String] = UserDefaults.standard.stringArray(forKey: drivenKey) ?? []
+    /// The network a join is being tried on, while one is.
+    private(set) var joining: String?
+    /// Why the last join ended with the phone on none of the networks tried; cleared once shown.
+    var joinFailure: String?
+
+    private static let drivenKey = "drivenNetworks"
+    private static let drivenLimit = 5
+
     @ObservationIgnored private let location = CLLocationManager()
     @ObservationIgnored private var polling: Task<Void, Never>?
 
@@ -79,6 +89,59 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    /// The robot confirmed it's enabled: remember the network the phone is on.
+    func rememberDriven() {
+        guard case let .network(ssid) = reading else { return }
+        var list = drivenNetworks.filter { $0 != ssid }
+        list.insert(ssid, at: 0)
+        drivenNetworks = Array(list.prefix(Self.drivenLimit))
+        UserDefaults.standard.set(drivenNetworks, forKey: Self.drivenKey)
+    }
+
+    /// Asks iOS to join each network in turn, stopping at the first the phone ends up on.
+    /// iOS confirms each one with the driver; declining stops the run.
+    func join(_ candidates: [String]) {
+        guard joining == nil, !candidates.isEmpty else { return }
+        Task { await joinInOrder(candidates) }
+    }
+
+    private func joinInOrder(_ candidates: [String]) async {
+        defer {
+            joining = nil
+            refresh()
+        }
+        let manager = NEHotspotConfigurationManager.shared
+        for ssid in candidates {
+            joining = ssid
+            let config = NEHotspotConfiguration(ssid: ssid)
+            config.joinOnce = false // a join-once network drops when Fether goes to the background
+            do {
+                try await manager.apply(config)
+            } catch {
+                let code = (error as NSError).code
+                if code == NEHotspotConfigurationError.userDenied.rawValue { return }
+                if code != NEHotspotConfigurationError.alreadyAssociated.rawValue {
+                    manager.removeConfiguration(forSSID: ssid)
+                    continue
+                }
+            }
+            if await associated(with: ssid) { return }
+            manager.removeConfiguration(forSSID: ssid)
+        }
+        let names = candidates.map { "\u{201C}\($0)\u{201D}" }.joined(separator: ", ")
+        joinFailure = "Couldn't join \(names). Check that Wi-Fi is on and the robot is powered and in range. "
+            + "If the network has a password, join it in iOS Settings > Wi-Fi."
+    }
+
+    /// iOS can report a join as done without the phone joining, so read the network back to be sure.
+    private func associated(with ssid: String) async -> Bool {
+        for _ in 0..<6 {
+            if await NEHotspotNetwork.fetchCurrent()?.ssid == ssid { return true }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        return false
+    }
+
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         Task { @MainActor in self.refresh() }
     }
@@ -102,19 +165,39 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
     enum Fix: Equatable {
         case useSystemcore
         case useRadio(Program)
+        /// Networks the robot has been driven on before that fit the current settings, most recent first.
+        case join([String])
 
         var label: String {
             switch self {
             case .useSystemcore: return "Use Systemcore AP"
             case let .useRadio(p): return "Use \(p.rawValue) \(p.radioName)"
+            case let .join(networks):
+                return networks.count == 1 ? "Join \u{201C}\(networks[0])\u{201D}" : "Join Previous Network"
             }
         }
     }
 
     /// Why the phone's Wi-Fi doesn't look like the robot's, or nil when it does or there's nothing to check.
+    /// When no settings change would fix it, offers to rejoin a network the robot was driven on before,
+    /// trying only those that fit the current settings so a changed team never lands on an old radio.
+    static func warning(for reading: Reading, host: String, program: Program, team: String,
+                        driven: [String]) -> Warning? {
+        guard var warning = diagnose(reading, host: host, program: program, team: team) else { return nil }
+        if warning.fix == nil {
+            var current: String?
+            if case let .network(ssid) = reading { current = ssid }
+            let candidates = driven.filter {
+                $0 != current && diagnose(.network($0), host: host, program: program, team: team) == nil
+            }
+            if !candidates.isEmpty { warning.fix = .join(candidates) }
+        }
+        return warning
+    }
+
     /// Systemcore's own access point is named SYSTEMCORE; an FRC radio is FRC-1234-NAME;
     /// an FTC Control Hub is 12345-RC (12345-A-RC for a spare).
-    static func warning(for reading: Reading, host: String, program: Program, team: String) -> Warning? {
+    private static func diagnose(_ reading: Reading, host: String, program: Program, team: String) -> Warning? {
         let ssid: String
         switch reading {
         case .notAsked, .hidden:
