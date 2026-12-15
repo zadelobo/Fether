@@ -263,6 +263,21 @@ final class AppModel {
     var coachSeen: Bool {
         didSet { UserDefaults.standard.set(coachSeen, forKey: Keys.coachSeen) }
     }
+    /// First-launch setup (team number, then the controller) is finished or skipped.
+    var onboarded: Bool {
+        didSet { UserDefaults.standard.set(onboarded, forKey: Keys.onboarded) }
+    }
+    /// Where the first-launch tour is, once the team step is done; nil outside onboarding.
+    var tour: TourStep?
+
+    /// Set when onboarding ends, so the panel opens on Drive rather than the tab the tour stopped on.
+    var panelStartsOnDrive = false
+
+    func finishOnboarding() {
+        tour = nil
+        onboarded = true
+        panelStartsOnDrive = true
+    }
 
     // MARK: Log
 
@@ -311,6 +326,7 @@ final class AppModel {
         static let deadZone = "deadZone"
         static let haptics = "haptics"
         static let coachSeen = "coachSeen"
+        static let onboarded = "onboarded"
         /// Removed setting ("Act as Driver Station"); deleted from old installs.
         static let removedActAsDS = "actAsDriverStation"
     }
@@ -324,6 +340,20 @@ final class AppModel {
         deadZone = defaults.object(forKey: Keys.deadZone) as? Double ?? 0.08
         hapticsOn = defaults.object(forKey: Keys.haptics) as? Bool ?? true
         coachSeen = defaults.bool(forKey: Keys.coachSeen)
+        // Installs from before onboarding existed have already set the app up; don't walk them through it.
+        onboarded = defaults.object(forKey: Keys.onboarded) as? Bool
+            ?? [Keys.host, Keys.teamNumber, Keys.coachSeen].contains { defaults.object(forKey: $0) != nil }
+        if DebugPreview.onboarding {
+            onboarded = false
+            coachSeen = false
+        } else if let step = DebugPreview.tour {
+            onboarded = false
+            coachSeen = false
+            tour = step
+        } else if DebugPreview.coach {
+            onboarded = true
+            coachSeen = false
+        }
         defaults.removeObject(forKey: Keys.removedActAsDS)
         gamepads.onInput = { [weak self] in self?.pushInput() }
     }

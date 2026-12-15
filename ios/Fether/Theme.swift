@@ -97,7 +97,7 @@ extension Font {
 }
 
 /// The Fether mark: the app icon's feather in grayscale (LogoMarkGray), so no
-/// orange appears inside the app. The launch screen uses the full-color LogoMark.
+/// orange appears inside the app.
 struct FetherMark: View {
     var body: some View {
         Image("LogoMarkGray")
