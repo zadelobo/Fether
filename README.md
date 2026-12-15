@@ -30,6 +30,7 @@ What you need: a Systemcore robot running WPILib 2027 robot code (C++, Java or P
 **If it doesn't move,** check in this order:
 
 - The status pill: no round-trip time means no connection. Check the host and that the phone is on the robot's network, and Local Network access (Settings › Privacy & Security › Local Network › Fether).
+- The Wi-Fi line under the status is amber: tap it to see why. It names the problem (Wi-Fi off or not joined, the wrong network, or a connection setting that doesn't fit the network the phone is on) and, where it can, offers a one-tap fix.
 - The Drive tab says "No Robot Code": the robot program isn't running (crashed, or still starting). The **Log** tab shows its output, including tracebacks.
 - The official Driver Station is still connected: close it. The robot ignores a second Driver Station until the first has been silent for 5 s.
 - Robot code reads the wrong buttons: WPILib 2027 numbers buttons from 0, and the D-pad is buttons 11-14 (see the [controller mapping](#game-controllers-usb-and-bluetooth)).

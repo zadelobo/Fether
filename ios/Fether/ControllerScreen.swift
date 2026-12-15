@@ -104,14 +104,18 @@ struct StatusCluster: View {
 }
 
 /// The Wi-Fi network the phone is on, amber when it doesn't look like the robot's.
-/// Tapping asks for location the first time (iOS needs it to show the name).
+/// Tapping asks for location the first time (iOS needs it to show the name),
+/// and while amber explains why the network doesn't look right.
 /// On the controller and in the Drive tab's Robot section.
 struct NetworkLine: View {
     @Environment(AppModel.self) private var model
     var font: Font = .fetherCaption
 
+    /// The warning being explained, held still while the alert is up even as the network is re-read.
+    @State private var explaining: WiFiMonitor.Warning?
+
     var body: some View {
-        Button(action: model.wifi.tap) {
+        Button(action: tap) {
             HStack(spacing: 4) {
                 Image(systemName: icon).font(.system(.caption2, weight: .bold))
                 Text(text)
@@ -125,24 +129,40 @@ struct NetworkLine: View {
         .buttonStyle(.plain)
         .disabled(!tappable)
         .accessibilityLabel(accessibilityText)
+        .accessibilityHint(warning == nil ? "" : "Shows why")
+        .alert(explaining?.title ?? "",
+               isPresented: Binding(get: { explaining != nil }, set: { if !$0 { explaining = nil } }),
+               presenting: explaining) { shown in
+            if let fix = shown.fix {
+                Button(fix.label) { model.apply(fix) }
+            }
+            Button("OK", role: .cancel) {}
+        } message: { shown in
+            Text(shown.message)
+        }
         .onAppear(perform: model.wifi.start)
         .onDisappear(perform: model.wifi.stop)
     }
 
+    private var warning: WiFiMonitor.Warning? { model.wifiWarning }
+
+    private func tap() {
+        if let warning {
+            explaining = warning
+        } else {
+            model.wifi.tap()
+        }
+    }
+
     private var tappable: Bool {
+        if warning != nil { return true }
         switch model.wifi.reading {
         case .notAsked, .hidden: return true
         default: return false
         }
     }
 
-    private var wrong: Bool {
-        switch model.wifi.reading {
-        case .noWiFi: return true
-        case .network: return model.wifiMatches == false
-        default: return false
-        }
-    }
+    private var wrong: Bool { warning != nil }
 
     private var text: String {
         switch model.wifi.reading {
@@ -171,7 +191,7 @@ struct NetworkLine: View {
         case .hidden: return "Wi-Fi name hidden. Allow location in Settings to show it."
         case .noWiFi: return "Not on Wi-Fi"
         case let .network(ssid):
-            return wrong ? "Wi-Fi \(ssid). This doesn't look like the robot's network." : "Wi-Fi \(ssid)"
+            return warning.map { "Wi-Fi \(ssid). \($0.title)." } ?? "Wi-Fi \(ssid)"
         }
     }
 }
