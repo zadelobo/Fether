@@ -1,4 +1,5 @@
 import SwiftUI
+import FetherCore
 
 /// First launch, step 1: team number; step 2: joining the robot's Wi-Fi. The tour of the panel tabs
 /// and the turn-sideways step follow on the real panel (`PanelTour`, `TurnSidewaysView`).
@@ -138,21 +139,29 @@ struct OnboardingView: View {
                     SectionLabel("This Phone")
                     Plate {
                         HStack(spacing: 10) {
-                            NetworkLine(font: .fetherData)
-                            Spacer(minLength: 8)
-                            if onRobotNetwork {
-                                Image(systemName: "checkmark")
-                                    .font(.system(.footnote, weight: .bold))
-                                    .foregroundStyle(Theme.green)
-                                    .accessibilityHidden(true)
-                            }
+                            robotMark
+                            Text(robotLine)
+                                .font(.fetherData)
+                                .foregroundStyle(robotFound ? Theme.porcelain : Theme.porcelainDim)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.8)
+                            Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 14)
                         .frame(minHeight: 52)
+                        .accessibilityElement(children: .combine)
+                        Rule()
+                        // Says why the robot isn't answering, when the network name shows it.
+                        HStack {
+                            NetworkLine(font: .fetherData)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
                     }
                     Text(statusNote)
                         .font(.fetherCaption)
-                        .foregroundStyle(onRobotNetwork ? Theme.green : Theme.porcelainDim)
+                        .foregroundStyle(ready ? Theme.green : Theme.porcelainDim)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -163,19 +172,15 @@ struct OnboardingView: View {
         .scrollIndicators(.hidden)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 10) {
-                // Both go on: without location access Fether can't confirm the network, so neither waits for it.
+                // One button: Skip until the robot answers, then Continue.
                 Button(action: advance) {
-                    Text("Continue").frame(maxWidth: .infinity)
+                    Text(robotFound ? "Continue" : "Skip").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(InkButtonStyle(height: 50))
-                HStack {
-                    Button("Back") { step = .team }
-                    Spacer()
-                    Button("Skip for Now", action: advance)
-                }
-                .font(.fetherLabel)
-                .foregroundStyle(Theme.porcelainDim)
-                .frame(minHeight: Theme.minTouch)
+                Button("Back") { step = .team }
+                    .font(.fetherLabel)
+                    .foregroundStyle(Theme.porcelainDim)
+                    .frame(minHeight: Theme.minTouch)
             }
             .padding(.horizontal, 24)
             .padding(.top, 10)
@@ -204,29 +209,51 @@ struct OnboardingView: View {
                 : "Join the network with \(team) in it, like \(example)."
         }
         return [
-            "Turn on the robot. Its \(device) can take a minute to start broadcasting.",
+            "Turn on the robot and let it finish starting up. The \(device) can take a minute.",
             "Open iOS Settings and tap Wi-Fi.",
             network,
             "Enter the network's password if it asks for one.",
-            "Come back to Fether. The line below shows the network once the phone is on it.",
+            "Come back to Fether and allow Local Network access when iOS asks. Fether can't reach the robot without it.",
         ]
     }
 
-    private var onRobotNetwork: Bool {
-        if case .network = model.wifi.reading { return model.wifiWarning == nil }
-        return false
+    private var trimmedHost: String { model.host.trimmingCharacters(in: .whitespaces) }
+
+    /// The robot is answering Fether at the address it's set to: proof the phone is on the right network.
+    private var robotFound: Bool { model.connection.isConnected }
+    private var ready: Bool { robotFound && model.robotCodeRunning }
+
+    @ViewBuilder private var robotMark: some View {
+        if ready {
+            Image(systemName: "checkmark")
+                .font(.system(.footnote, weight: .bold))
+                .foregroundStyle(Theme.green)
+        } else if robotFound {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(.footnote, weight: .bold))
+                .foregroundStyle(Theme.amber)
+        } else {
+            ProgressView()
+                .controlSize(.small)
+                .tint(Theme.porcelainDim)
+        }
+    }
+
+    private var robotLine: String {
+        if ready { return "Robot found at \(trimmedHost)" }
+        if robotFound { return "Robot found, no robot code running" }
+        return "Looking for the robot at \(trimmedHost)\u{2026}"
     }
 
     private var statusNote: String {
-        if onRobotNetwork { return "On the robot's network." }
-        switch model.wifi.reading {
-        case .notAsked:
-            return "Tap Show Wi-Fi Name so Fether can check. iOS asks for location access to share the name."
-        case .hidden:
-            return "Fether can't check the network without location access. Continue once you've joined it."
-        case .noWiFi, .network:
-            return "Not on the robot's network yet. Tap the line to see why."
+        if ready { return "Connected. You're ready to drive." }
+        if robotFound { return "The phone is connected. Deploy or start your robot program before driving." }
+        if model.wifiWarning != nil { return "Not reaching the robot. Tap the Wi-Fi line to see why." }
+        if case .notAsked = model.wifi.reading {
+            return "Not reaching the robot yet. Tap Show Wi-Fi Name and Fether can check the network too."
         }
+        return "Not reaching the robot yet. Check that it's fully started and that Fether has Local Network access "
+            + "in Settings > Privacy & Security > Local Network."
     }
 
     private func advance() {
