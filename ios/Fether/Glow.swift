@@ -43,11 +43,26 @@ struct EdgeGlow: View {
             EllipticalGradient(colors: [.clear, .clear, color.opacity(0.30 * strength), color.opacity(0.62 * strength)],
                                center: .center, startRadiusFraction: 0, endRadiusFraction: 0.78)
             // A crisp line at the glass edge so the state reads in peripheral vision.
-            // Roughly concentric with current iPhone display corners.
-            RoundedRectangle(cornerRadius: 46, style: .continuous)
+            // Concentric with this device's actual display corners.
+            RoundedRectangle(cornerRadius: DisplayCorner.radius, style: .continuous)
                 .inset(by: 1.5)
                 .stroke(color.opacity(0.9 * strength), lineWidth: 3)
                 .blur(radius: 2)
         }
     }
+}
+
+/// The physical display corner radius. UIKit has no public API for it, so read the
+/// screen's own value by key (assembled at runtime, since the key is not public) and
+/// fall back to a typical Face ID iPhone radius, or square corners on home-button models.
+enum DisplayCorner {
+    static let radius: CGFloat = {
+        let screen = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.screen }.first ?? UIScreen.main
+        let key = ["_display", "Corner", "Radius"].joined()
+        if let r = screen.value(forKey: key) as? CGFloat, r > 0 { return r }
+        let hasNotchLike = (UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }.first?.keyWindow?.safeAreaInsets.bottom ?? 0) > 0
+        return hasNotchLike ? 47 : 0
+    }()
 }

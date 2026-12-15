@@ -30,7 +30,7 @@ What you need: a Systemcore robot running WPILib 2027 robot code (C++, Java or P
 **If it doesn't move,** check in this order:
 
 - The status pill: no round-trip time means no connection. Check the host and that the phone is on the robot's network, and Local Network access (Settings › Privacy & Security › Local Network › Fether).
-- The Drive tab says "No robot code": the robot program isn't running (crashed, or still starting). The **Log** tab shows its output, including tracebacks.
+- The Drive tab says "No Robot Code": the robot program isn't running (crashed, or still starting). The **Log** tab shows its output, including tracebacks.
 - The official Driver Station is still connected: close it. The robot ignores a second Driver Station until the first has been silent for 5 s.
 - Robot code reads the wrong buttons: WPILib 2027 numbers buttons from 0, and the D-pad is buttons 11-14 (see the [controller mapping](#game-controllers-usb-and-bluetooth)).
 - Motors don't respond but the robot reports enabled: a CAN or vendor problem, not Fether. Check the robot's own logs (on community Raspberry Pi Systemcore images with a CAN FD HAT, the bus may come up as CAN FD and go bus-off: put `can_s0=classic 1000000` in the robot's `/etc/can_bus_mode` and reboot).
@@ -152,12 +152,13 @@ Open `ios/Fether.xcodeproj`, select your team under Signing & Capabilities, chan
 
 ### Connecting
 
-Join the robot's Wi-Fi, then pick a preset in Settings:
+Join the robot's Wi-Fi, then fill in **Team Info** at the top of Settings (pick FRC or FTC and enter your team number). The robot radio (FRC) or Control Hub (FTC) address fills in on its own. Other options:
 
 | Preset | Address | Use |
 | --- | --- | --- |
 | Systemcore AP | `172.30.0.1` | Systemcore's built-in access point |
-| This device | `localhost` | iOS Simulator with WPILib simulation on the same Mac |
+| Robot radio | `10.TE.AM.2`, e.g. `10.12.34.2` | From your team number; filled in automatically |
+| Control Hub | `192.168.43.1` | Control Hub default |
 | Custom | e.g. `192.168.1.20` | WPILib simulation on a Mac on the same LAN, or the robot on another network |
 
 iOS asks for Local Network permission on first connect. If you decline, nothing connects: re-enable it under Settings › Privacy & Security › Local Network. The app shows a hint after 6 s of failed attempts. The status pill shows the round-trip time once connected.

@@ -27,6 +27,7 @@ struct PanelScreen: View {
                 PanelTabBar(tab: $tab)
             }
         }
+        .onAppear { if let t = DebugPreview.tab { tab = t } }
     }
 }
 
@@ -126,6 +127,14 @@ struct DriveTab: View {
                     SectionLabel("Controller")
                     ControllerReadout()
                 }
+                VStack(spacing: 8) {
+                    SectionLabel("Troubleshooting")
+                    Text("This phone is the robot's Driver Station: it enables the robot and sends a controller, so no laptop is needed. If it won't connect or enable, close the official Driver Station first: a Systemcore listens to one at a time.")
+                        .font(.fetherLabel)
+                        .foregroundStyle(Theme.porcelainDim)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(20)
         }
@@ -218,7 +227,7 @@ private struct RobotReadout: View {
                 Text(link).font(.fetherData).foregroundStyle(Theme.porcelain)
             }
             Rule()
-            ReadoutRow(label: "Robot reports") {
+            ReadoutRow(label: "Robot Reports") {
                 Text(robot).font(.fetherData).foregroundStyle(Theme.porcelain)
             }
             Rule()
@@ -243,7 +252,7 @@ private struct RobotReadout: View {
 
     private var robot: String {
         guard model.connection.isConnected else { return "--" }
-        guard model.robotCodeRunning else { return "No robot code" }
+        guard model.robotCodeRunning else { return "No Robot Code" }
         return model.robotState.map { $0.rawValue.capitalized } ?? "--"
     }
 }
@@ -264,7 +273,7 @@ private struct ControllerReadout: View {
                 }
                 if let level = pad.batteryLevel, level > 0 {
                     Rule()
-                    ReadoutRow(label: "Controller battery") {
+                    ReadoutRow(label: "Controller Battery") {
                         Text(pad.charging ? "Charging · \(Int(level * 100))%" : "\(Int(level * 100))%")
                             .font(.fetherData).foregroundStyle(Theme.porcelain)
                     }
@@ -279,7 +288,7 @@ private struct ControllerReadout: View {
                 .accessibilityLabel("Live controller input")
             } else {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("No controller")
+                    Text("No Controller")
                         .font(.fetherHeadline)
                         .foregroundStyle(Theme.porcelain)
                     Text("Connect a Bluetooth or USB controller to drive from this screen. Rotate to landscape for touch controls.")

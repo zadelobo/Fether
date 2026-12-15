@@ -229,7 +229,7 @@ struct InkToggle: View {
             isOn.toggle()
         } label: {
             HStack(spacing: Theme.gap) {
-                Text(title).font(.fetherBody).foregroundStyle(Theme.porcelain)
+                Text(title).font(.fetherLabel).foregroundStyle(Theme.porcelainDim)
                 Spacer(minLength: 8)
                 ZStack(alignment: isOn ? .trailing : .leading) {
                     RoundedRectangle(cornerRadius: 4)
@@ -244,6 +244,7 @@ struct InkToggle: View {
                 .animation(.snappy(duration: 0.15), value: isOn)
             }
             .padding(.horizontal, 14)
+            .padding(.vertical, 8)
             .frame(minHeight: Theme.minTouch)
             .contentShape(Rectangle())
         }
@@ -312,6 +313,7 @@ struct InkSegments<Value: Hashable>: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .background(Theme.enamelHigh)
         .clipShape(RoundedRectangle(cornerRadius: Theme.radius))
         .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.outline, lineWidth: 1))

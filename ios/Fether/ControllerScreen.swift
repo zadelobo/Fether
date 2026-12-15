@@ -94,7 +94,7 @@ struct StatusCluster: View {
 
     private var headline: String {
         if model.connection.isConnected, !model.robotCodeRunning {
-            return "No robot code"
+            return "No Robot Code"
         }
         return model.glow.title
     }
@@ -182,7 +182,7 @@ struct CoachOverlay: View {
                 Text("Works anywhere on the controller, even over the sticks.")
                     .font(.fetherLabel)
                     .foregroundStyle(Theme.porcelainDim)
-                Button("Got it", action: done)
+                Button("Got It", action: done)
                     .buttonStyle(InkButtonStyle())
                     .frame(width: 180)
             }

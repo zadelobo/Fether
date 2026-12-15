@@ -56,10 +56,15 @@ struct ContentView: View {
     }
 }
 
-/// DEBUG-only launch arguments for screenshots: `-forceLandscape`, `-previewGlow <offline|connecting|disabled|pending|enabled>`.
+/// DEBUG-only launch arguments for screenshots: `-forceLandscape`, `-previewTab <drive|log|settings>`, `-previewGlow <offline|connecting|disabled|pending|enabled>`.
 enum DebugPreview {
     #if DEBUG
     static let forceLandscape = ProcessInfo.processInfo.arguments.contains("-forceLandscape")
+    static let tab: PanelTab? = {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-previewTab"), i + 1 < args.count else { return nil }
+        return PanelTab(rawValue: args[i + 1])
+    }()
     static let glow: Glow? = {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-previewGlow"), i + 1 < args.count else { return nil }
@@ -74,6 +79,7 @@ enum DebugPreview {
     }()
     #else
     static let forceLandscape = false
+    static let tab: PanelTab? = nil
     static let glow: Glow? = nil
     #endif
 }

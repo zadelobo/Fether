@@ -7,22 +7,52 @@ struct SettingsTab: View {
     @State private var tutorialQueued = false
     @FocusState private var focus: Field?
 
-    private enum Field { case host, name }
+    private enum Field { case host, name, team }
 
     var body: some View {
         @Bindable var model = model
         ScrollView {
             VStack(spacing: 22) {
                 VStack(spacing: 8) {
+                    SectionLabel("Team Info")
+                    Plate {
+                        InkSegments(options: Program.allCases.map { ($0, $0.rawValue) },
+                                    selection: $model.program, height: 44)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                        Rule()
+                        HStack(spacing: 10) {
+                            Text("Team Number").font(.fetherBody).foregroundStyle(Theme.porcelain)
+                            Spacer()
+                            TextField("", text: $model.teamNumber, prompt: Text("1234").foregroundStyle(Theme.porcelainDim))
+                                .focused($focus, equals: .team)
+                                .onChange(of: model.teamNumber) { _, t in
+                                    let digits = String(t.filter(\.isNumber).prefix(5))
+                                    if digits != t { model.teamNumber = digits }
+                                }
+                                .keyboardType(.numberPad)
+                                .multilineTextAlignment(.trailing)
+                                .font(.fetherData)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 52)
+                    }
+                }
+
+                VStack(spacing: 8) {
                     SectionLabel("Connection")
                     Plate {
+                        if let radio = model.radioHost {
+                            presetRow(HostPreset(name: model.program == .ftc ? "Control Hub" : "Robot Radio", host: radio))
+                            Rule()
+                        }
                         ForEach(HostPreset.all) { preset in
                             presetRow(preset)
                             Rule()
                         }
                         HStack(spacing: 10) {
                             TextField("", text: $customHost,
-                                      prompt: Text("Custom address, e.g. 10.23.67.2").foregroundStyle(Theme.porcelainDim))
+                                      prompt: Text("Custom Address").foregroundStyle(Theme.porcelainDim))
                                 .focused($focus, equals: .host)
                                 .onChange(of: customHost) { _, _ in hostError = nil }
                                 .keyboardType(.numbersAndPunctuation)
@@ -34,7 +64,7 @@ struct SettingsTab: View {
                             Button("Use", action: applyCustom)
                                 .buttonStyle(InkButtonStyle(height: 34))
                                 .disabled(customHost.trimmingCharacters(in: .whitespaces).isEmpty)
-                            if !HostPreset.all.contains(where: { $0.host == model.host }) { SelectedMark() }
+                            if isCustomHost { SelectedMark() }
                         }
                         .padding(.horizontal, 14)
                         .frame(minHeight: 52)
@@ -42,14 +72,16 @@ struct SettingsTab: View {
                     if let hostError {
                         Text(hostError).font(.fetherCaption).foregroundStyle(Theme.scarlet)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                    } else if !HostPreset.all.contains(where: { $0.host == model.host }) {
+                    } else if isCustomHost {
                         Text("Using \(model.host)").font(.fetherCaption).foregroundStyle(Theme.porcelainDim)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        note("Custom address example: 10.12.34.2")
                     }
                 }
 
                 VStack(spacing: 8) {
-                    SectionLabel("Driver name")
+                    SectionLabel("Driver Name")
                     Plate {
                         TextField("", text: $model.driverName, prompt: Text("iPhone").foregroundStyle(Theme.porcelainDim))
                             .focused($focus, equals: .name)
@@ -63,29 +95,23 @@ struct SettingsTab: View {
                             .padding(.horizontal, 14)
                             .frame(minHeight: 52)
                     }
-                    note("Robot code sees this phone as an Xbox controller named Fether-\(model.driverName), on port 0.")
+                    note("Robot code sees this phone as Fether-\(model.driverName).")
                 }
 
                 VStack(spacing: 8) {
                     SectionLabel("Driving")
                     Plate {
-                        ReadoutRow(label: "Stick dead zone") {
+                        ReadoutRow(label: "Stick Deadzone") {
                             InkStepper(value: $model.deadZone)
                         }
                         Rule()
-                        InkToggle(title: "Control haptics", isOn: $model.hapticsOn)
+                        InkToggle(title: "Phone Haptics", isOn: $model.hapticsOn)
                     }
-                    note("Enable and disable always buzz, whatever this is set to.")
-                }
-
-                VStack(spacing: 8) {
-                    SectionLabel("Driver Station")
-                    note("This phone is the robot's Driver Station: it enables the robot and sends a controller, so no laptop is needed. Close the official Driver Station first: a Systemcore listens to one at a time.")
                 }
 
                 VStack(spacing: 8) {
                     SectionLabel("Gestures")
-                    Button(tutorialQueued ? "Tutorial plays in landscape" : "Replay gesture tutorial") {
+                    Button(tutorialQueued ? "Tutorial Plays in Landscape" : "Replay Gesture Tutorial") {
                         model.coachSeen = false
                         tutorialQueued = true
                     }
@@ -112,6 +138,11 @@ struct SettingsTab: View {
         .tint(Theme.accent)
     }
 
+    /// The current address is neither a preset nor the one Team Info produced.
+    private var isCustomHost: Bool {
+        !HostPreset.all.contains(where: { $0.host == model.host }) && model.host != model.radioHost
+    }
+
     private func presetRow(_ preset: HostPreset) -> some View {
         Button {
             model.host = preset.host
@@ -126,6 +157,7 @@ struct SettingsTab: View {
                 if model.host == preset.host { SelectedMark() }
             }
             .padding(.horizontal, 14)
+            .padding(.vertical, 10)
             .frame(minHeight: 56)
             .contentShape(Rectangle())
         }

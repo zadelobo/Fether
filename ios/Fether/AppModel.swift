@@ -9,8 +9,28 @@ struct HostPreset: Identifiable, Hashable {
 
     static let all: [HostPreset] = [
         HostPreset(name: "Systemcore AP", host: "172.30.0.1"),
-        HostPreset(name: "This device (Simulator + WPILib sim)", host: "localhost"),
     ]
+}
+
+/// Which program the robot belongs to; decides how the radio address is derived.
+enum Program: String, CaseIterable, Identifiable {
+    case frc = "FRC", ftc = "FTC"
+    var id: String { rawValue }
+
+    /// Largest team number the program uses (FRC packs it into 10.TE.AM.2).
+    static let maxFRCTeam = 25599
+
+    /// The robot's address on the program's radio, or nil while the team number isn't usable.
+    /// FRC: team 1234 is 10.12.34.2. FTC: a Control Hub is always 192.168.43.1 over Wi-Fi Direct.
+    func radioHost(team: String) -> String? {
+        switch self {
+        case .ftc:
+            return "192.168.43.1"
+        case .frc:
+            guard let n = Int(team), (1...Self.maxFRCTeam).contains(n) else { return nil }
+            return "10.\(n / 100).\(n % 100).2"
+        }
+    }
 }
 
 /// The safety state the whole UI is tinted by.
@@ -68,6 +88,31 @@ final class AppModel {
             UserDefaults.standard.set(host, forKey: Keys.host)
             session?.setHost(host.trimmingCharacters(in: .whitespaces))
         }
+    }
+
+    var program: Program {
+        didSet {
+            guard program != oldValue else { return }
+            UserDefaults.standard.set(program.rawValue, forKey: Keys.program)
+            adoptRadioHost()
+        }
+    }
+
+    /// Digits only, as typed.
+    var teamNumber: String {
+        didSet {
+            guard teamNumber != oldValue else { return }
+            UserDefaults.standard.set(teamNumber, forKey: Keys.teamNumber)
+            adoptRadioHost()
+        }
+    }
+
+    /// The address the radio gives the robot, once Team Info is filled in.
+    var radioHost: String? { program.radioHost(team: teamNumber) }
+
+    /// Team Info fills in the address; the Systemcore AP row or a custom address can still override it.
+    private func adoptRadioHost() {
+        if let radioHost { host = radioHost }
     }
 
     /// Robot code sees this phone as a controller named `Fether-<driverName>`.
@@ -237,6 +282,8 @@ final class AppModel {
 
     private enum Keys {
         static let host = "host"
+        static let program = "program"
+        static let teamNumber = "teamNumber"
         static let driverName = "driverName"
         static let deadZone = "deadZone"
         static let haptics = "haptics"
@@ -248,7 +295,9 @@ final class AppModel {
     init() {
         let defaults = UserDefaults.standard
         host = defaults.string(forKey: Keys.host) ?? HostPreset.all[0].host
-        driverName = defaults.string(forKey: Keys.driverName) ?? "iPhone"
+        program = defaults.string(forKey: Keys.program).flatMap(Program.init(rawValue:)) ?? .frc
+        teamNumber = defaults.string(forKey: Keys.teamNumber) ?? ""
+        driverName = defaults.string(forKey: Keys.driverName) ?? String(UIDevice.current.name.prefix(24))
         deadZone = defaults.object(forKey: Keys.deadZone) as? Double ?? 0.08
         hapticsOn = defaults.object(forKey: Keys.haptics) as? Bool ?? true
         coachSeen = defaults.bool(forKey: Keys.coachSeen)

@@ -5,16 +5,13 @@ import FetherCore
 struct LogTab: View {
     @Environment(AppModel.self) private var model
     @AppStorage("logMinLevel") private var minLevelRaw = LogLevel.info.rawValue
-    @AppStorage("logShowApp") private var showApp = true
     @AppStorage("logWrap") private var wrap = true
     @State private var frozen: [LogEntry]?
 
     private var minLevel: LogLevel { LogLevel(rawValue: minLevelRaw) ?? .info }
 
     private var entries: [LogEntry] {
-        (frozen ?? model.log.entries).filter {
-            $0.level >= minLevel && (showApp || $0.origin == .robot)
-        }
+        (frozen ?? model.log.entries).filter { $0.level >= minLevel }
     }
 
     var body: some View {
@@ -43,33 +40,69 @@ struct LogTab: View {
     }
 
     private var controls: some View {
-        VStack(spacing: 10) {
-            InkSegments(options: LogLevel.allCases.map { ($0.rawValue, $0.label.capitalized) },
-                        selection: $minLevelRaw, height: 36)
-                .accessibilityLabel("Minimum level")
+        // One row when it fits; level and wrap above the icons when text size makes it too wide.
+        ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                chip(showApp ? "App: on" : "App: off", lit: showApp) { showApp.toggle() }
-                chip(wrap ? "Wrap" : "No wrap", lit: wrap) { wrap.toggle() }
+                chips
                 Spacer(minLength: 0)
-                icon(frozen == nil ? "pause.fill" : "play.fill", frozen == nil ? "Pause" : "Resume") {
-                    frozen = frozen == nil ? model.log.entries : nil
+                actions
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) { chips }
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    actions
                 }
-                icon("trash", "Clear") {
-                    model.clearLog()
-                    if frozen != nil { frozen = [] }
-                }
-                ShareLink(item: model.log.exportText(minLevel: minLevel)) {
-                    iconLabel("square.and.arrow.up")
-                }
-                .accessibilityLabel("Share")
             }
         }
+    }
+
+    @ViewBuilder private var chips: some View {
+        Menu {
+            Picker("Minimum Level", selection: $minLevelRaw) {
+                ForEach(LogLevel.allCases, id: \.rawValue) { level in
+                    Text(level.label.capitalized).tag(level.rawValue)
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text("Level: \(minLevel.label.capitalized)")
+                Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+            }
+            .font(.fetherCaption)
+            .fetherChromeType()
+            .lineLimit(1)
+            .foregroundStyle(Theme.porcelain)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 34)
+            .background(Theme.enamelHigh, in: RoundedRectangle(cornerRadius: Theme.radius))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.outline, lineWidth: 1))
+        }
+        .frame(minHeight: Theme.minTouch)
+        .accessibilityLabel("Minimum Level")
+        chip(wrap ? "Wrap" : "No Wrap", lit: wrap) { wrap.toggle() }
+    }
+
+    @ViewBuilder private var actions: some View {
+        icon(frozen == nil ? "pause.fill" : "play.fill", frozen == nil ? "Pause" : "Resume") {
+            frozen = frozen == nil ? model.log.entries : nil
+        }
+        icon("trash", "Clear") {
+            model.clearLog()
+            if frozen != nil { frozen = [] }
+        }
+        ShareLink(item: model.log.exportText(minLevel: minLevel)) {
+            iconLabel("square.and.arrow.up")
+        }
+        .accessibilityLabel("Share")
     }
 
     private func chip(_ title: String, lit: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.fetherCaption)
+                .fetherChromeType()
+                .lineLimit(1)
                 .foregroundStyle(lit ? Theme.onAccent : Theme.porcelain)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 34)
@@ -97,11 +130,11 @@ struct LogTab: View {
     private var empty: some View {
         VStack(spacing: 8) {
             StationMark(state: .idle, size: 14)
-            Text("No log lines")
+            Text("No Log Lines")
                 .font(.fetherHeadline)
                 .foregroundStyle(Theme.porcelain)
             Text(model.connection.isConnected
-                 ? "Nothing at this level yet. Pick a lower level above."
+                 ? "Nothing at this level yet. Pick a lower level."
                  : "Connect to the robot to see its log.")
                 .font(.fetherCaption)
                 .foregroundStyle(Theme.porcelainDim)
