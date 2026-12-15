@@ -163,19 +163,15 @@ struct OnboardingView: View {
         .scrollIndicators(.hidden)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 10) {
+                // One button: Skip until the phone is on the robot's network, then Continue.
                 Button(action: advance) {
-                    Text("Continue").frame(maxWidth: .infinity)
+                    Text(onRobotNetwork ? "Continue" : "Skip").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(InkButtonStyle(height: 50))
-                    .disabled(!canContinue)
-                HStack {
-                    Button("Back") { step = .team }
-                    Spacer()
-                    Button("Skip for Now", action: advance)
-                }
-                .font(.fetherLabel)
-                .foregroundStyle(Theme.porcelainDim)
-                .frame(minHeight: Theme.minTouch)
+                Button("Back") { step = .team }
+                    .font(.fetherLabel)
+                    .foregroundStyle(Theme.porcelainDim)
+                    .frame(minHeight: Theme.minTouch)
             }
             .padding(.horizontal, 24)
             .padding(.top, 10)
@@ -217,20 +213,13 @@ struct OnboardingView: View {
         return false
     }
 
-    /// On the robot's network, or Fether can't tell because location is off.
-    private var canContinue: Bool {
-        if onRobotNetwork { return true }
-        if case .hidden = model.wifi.reading { return true }
-        return false
-    }
-
     private var statusNote: String {
         if onRobotNetwork { return "On the robot's network." }
         switch model.wifi.reading {
         case .notAsked:
             return "Tap Show Wi-Fi Name so Fether can check. iOS asks for location access to share the name."
         case .hidden:
-            return "Fether can't check the network without location access. Continue once you've joined it."
+            return "Fether can't check the network without location access. Skip once you've joined it."
         case .noWiFi, .network:
             return "Not on the robot's network yet. Tap the line to see why."
         }
