@@ -59,7 +59,7 @@ struct OnboardingView: View {
                     addressLine
                 }
 
-                Text("Fether counts how many teams use it. Your program and team number are the only things it collects.")
+                Text("Fether counts how many teams use it. Your program and team number are the only things it collects, and you can turn this off in Settings.")
                     .font(.fetherLabel)
                     .foregroundStyle(Theme.porcelainDim)
                     .fixedSize(horizontal: false, vertical: true)
