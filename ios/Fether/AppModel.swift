@@ -301,6 +301,8 @@ final class AppModel {
         switch fix {
         case let .join(networks):
             wifi.join(networks)
+        case .showName:
+            wifi.tap()
         case .useSystemcore:
             host = HostPreset.all[0].host
         case let .useRadio(p):

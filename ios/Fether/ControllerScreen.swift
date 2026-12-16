@@ -86,7 +86,8 @@ struct StatusCluster: View {
                 .minimumScaleFactor(0.6)
             }
             .accessibilityElement(children: .combine)
-            NetworkLine()
+            // Room for the box it wears while the name is hidden.
+            NetworkLine().padding(.top, 4)
         }
     }
 
@@ -104,32 +105,47 @@ struct StatusCluster: View {
 }
 
 /// The Wi-Fi network the phone is on, amber when it doesn't look like the robot's.
-/// Tapping asks for location the first time (iOS needs it to show the name),
-/// and while amber explains why the network doesn't look right.
+/// While the name can't be shown it's boxed, and tapping explains why before asking for location;
+/// while amber, tapping explains why the network doesn't look right.
 /// On the controller and in the Drive tab's Robot section.
 struct NetworkLine: View {
     @Environment(AppModel.self) private var model
     var font: Font = .fetherCaption
+    var spacing: CGFloat = 4
+    /// Fixes the icon's width, to line the text up with rows above or below.
+    var iconWidth: CGFloat?
 
     /// The warning being explained, held still while the alert is up even as the network is re-read.
     @State private var explaining: WiFiMonitor.Warning?
+    /// Why the name is hidden, while that pop-up is up.
+    @State private var explainingName: WiFiMonitor.Warning?
 
     var body: some View {
         Button(action: tap) {
-            HStack(spacing: 4) {
+            HStack(spacing: spacing) {
                 Image(systemName: icon).font(.system(.caption2, weight: .bold))
+                    .frame(width: iconWidth)
                 Text(text)
             }
             .font(font)
             .foregroundStyle(color)
             .lineLimit(1)
             .minimumScaleFactor(0.6)
-            .contentShape(Rectangle())
+            // Drawn outside the text's frame, so the box doesn't move it out of line.
+            .background {
+                if nameExplanation != nil {
+                    RoundedRectangle(cornerRadius: Theme.radius)
+                        .stroke(Theme.outline, lineWidth: 1)
+                        .padding(.horizontal, -8)
+                        .padding(.vertical, -6)
+                }
+            }
+            .contentShape(Rectangle().inset(by: -8))
         }
         .buttonStyle(.plain)
         .disabled(!tappable)
         .accessibilityLabel(accessibilityText)
-        .accessibilityHint(warning == nil ? "" : "Shows why")
+        .accessibilityHint(warning == nil && nameExplanation == nil ? "" : "Shows why")
         .alert(explaining?.title ?? "",
                isPresented: Binding(get: { explaining != nil }, set: { if !$0 { explaining = nil } }),
                presenting: explaining) { shown in
@@ -139,6 +155,15 @@ struct NetworkLine: View {
             Button("OK", role: .cancel) {}
         } message: { shown in
             Text(shown.message)
+        }
+        // Not an alert: iOS aligns an alert's title to the leading edge.
+        .fullScreenCover(item: $explainingName) { shown in
+            NamePopup(title: shown.title, message: shown.message, action: shown.fix?.label ?? "Continue") {
+                present(nil)
+                if let fix = shown.fix { model.applyWiFiFix(fix) }
+            } dismiss: {
+                present(nil)
+            }
         }
         .onChange(of: model.wifi.joinFailure) { _, failure in
             guard let failure else { return }
@@ -151,21 +176,29 @@ struct NetworkLine: View {
 
     private var warning: WiFiMonitor.Warning? { model.wifiWarning }
 
+    private var nameExplanation: WiFiMonitor.Warning? {
+        model.wifi.joining == nil ? WiFiMonitor.nameExplanation(for: model.wifi.reading) : nil
+    }
+
     private func tap() {
         if let warning {
             explaining = warning
         } else {
-            model.wifi.tap()
+            present(nameExplanation)
         }
+    }
+
+    /// Shows or hides the pop-up without the cover's slide, so it appears in place.
+    private func present(_ explanation: WiFiMonitor.Warning?) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { explainingName = explanation }
     }
 
     private var tappable: Bool {
         if model.wifi.joining != nil { return false }
         if warning != nil { return true }
-        switch model.wifi.reading {
-        case .notAsked, .hidden: return true
-        default: return false
-        }
+        return nameExplanation != nil
     }
 
     private var wrong: Bool { warning != nil }
@@ -196,11 +229,56 @@ struct NetworkLine: View {
         if let ssid = model.wifi.joining { return "Joining Wi-Fi \(ssid)" }
         switch model.wifi.reading {
         case .notAsked: return "Show Wi-Fi network name"
-        case .hidden: return "Wi-Fi name hidden. Allow location in Settings to show it."
+        case .hidden: return "Wi-Fi name hidden"
         case .noWiFi: return "Not on Wi-Fi"
         case let .network(ssid):
             return warning.map { "Wi-Fi \(ssid). \($0.title)." } ?? "Wi-Fi \(ssid)"
         }
+    }
+}
+
+/// A centered pop-up over a dimmed screen, with one action and a way out.
+private struct NamePopup: View {
+    let title: String
+    let message: String
+    let action: String
+    let confirm: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.6)
+                .ignoresSafeArea()
+                .onTapGesture(perform: dismiss)
+            VStack(spacing: 12) {
+                Text(title)
+                    .font(.fetherTitle)
+                    .foregroundStyle(Theme.porcelain)
+                    .accessibilityAddTraits(.isHeader)
+                Text(message)
+                    .font(.fetherBody)
+                    .foregroundStyle(Theme.porcelainDim)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(action: confirm) {
+                    Text(action).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(InkButtonStyle(height: 50))
+                .padding(.top, 8)
+                Button("Not Now", action: dismiss)
+                    .font(.fetherLabel)
+                    .foregroundStyle(Theme.porcelainDim)
+                    .frame(minHeight: Theme.minTouch)
+            }
+            .multilineTextAlignment(.center)
+            .padding(20)
+            .background(Theme.enamelHigh, in: RoundedRectangle(cornerRadius: Theme.radius))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.outline, lineWidth: 1))
+            .frame(maxWidth: 340)
+            .padding(24)
+        }
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape, dismiss)
+        .presentationBackground(.clear)
     }
 }
 
@@ -239,18 +317,22 @@ struct ModeCluster: View {
                     .foregroundStyle(model.enableProgress != nil ? Theme.green : Theme.porcelainDim)
                     .multilineTextAlignment(.trailing)
             }
-            HStack(spacing: 10) {
+            HStack(alignment: .lastTextBaseline, spacing: 10) {
                 if let pad = model.gamepads.active {
                     Image(systemName: "gamecontroller.fill")
                         .font(.system(.subheadline, weight: .semibold))
                         .foregroundStyle(Theme.porcelain)
                         .accessibilityLabel("Driving with \(pad.name)")
                 }
-                Text(model.mode.title.uppercased())
-                    .font(.fetherTitle)
-                    .tracking(1.5)
-                    .foregroundStyle(Theme.porcelain)
-                    .accessibilityLabel("Mode \(model.mode.title)")
+                // The mark centers on the mode wording alone, not on the controller icon beside it.
+                VStack(spacing: 6) {
+                    FetherMark().frame(width: 32, height: 32)
+                    Text(model.mode.title.uppercased())
+                        .font(.fetherTitle)
+                        .tracking(1.5)
+                        .foregroundStyle(Theme.porcelain)
+                        .accessibilityLabel("Mode \(model.mode.title)")
+                }
             }
         }
         .lineLimit(2)

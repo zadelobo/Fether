@@ -155,7 +155,8 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
     }
 
     /// Why the network line is amber, shown when the driver taps it.
-    struct Warning: Equatable {
+    struct Warning: Equatable, Identifiable {
+        var id: String { title }
         let title: String
         let message: String
         /// A one-tap change to Fether's own settings that would match the network, when there is one.
@@ -167,15 +168,32 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
         case useRadio(Program)
         /// Networks the robot has been driven on before that fit the current settings, most recent first.
         case join([String])
+        /// Asks for the location access that shows the network name, or opens Settings once refused.
+        case showName(denied: Bool)
 
         var label: String {
             switch self {
             case .useSystemcore: return "Use Systemcore AP"
+            case let .showName(denied): return denied ? "Open Settings" : "Continue"
             case let .useRadio(p): return "Use \(p.rawValue) \(p.radioName)"
             case let .join(networks):
                 return networks.count == 1 ? "Join \u{201C}\(networks[0])\u{201D}" : "Join Previous Network"
             }
         }
+    }
+
+    /// Why the network name isn't showing, or nil when it can.
+    static func nameExplanation(for reading: Reading) -> Warning? {
+        let denied: Bool
+        switch reading {
+        case .notAsked: denied = false
+        case .hidden: denied = true
+        case .noWiFi, .network: return nil
+        }
+        return Warning(title: "Show Wi-Fi Name",
+                       message: "iOS can only show the Wi-Fi SSID when it has Location Access, "
+                           + "which lets Fether help you diagnose connection issues with your robot.",
+                       fix: .showName(denied: denied))
     }
 
     /// Why the phone's Wi-Fi doesn't look like the robot's, or nil when it does or there's nothing to check.

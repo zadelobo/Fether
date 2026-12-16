@@ -118,28 +118,28 @@ struct OnboardingView: View {
 
     // MARK: Step 2
 
+    /// Shared by the two status rows so their icons and text line up.
+    private static let iconWidth: CGFloat = 20
+    private static let iconSpacing: CGFloat = 8
+
     private var wifiStep: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 16) {
                 FetherWordmark()
-                OnboardingHeading(step: 2, title: "Join the Robot's Wi-Fi",
-                                  line: "Fether reaches the robot wirelessly, so the phone has to be on the robot's own network, not the school's or the venue's.")
+                OnboardingHeading(step: 2, title: "Join Robot Wi-Fi",
+                                  line: "The phone has to be on the robot's own network, not the school's or the venue's.")
 
-                VStack(alignment: .leading, spacing: 8) {
-                    SectionLabel("How to Join")
-                    Plate {
-                        ForEach(Array(joinGuide.enumerated()), id: \.offset) { i, line in
-                            if i > 0 { Rule() }
-                            GuideRow(number: i + 1, text: line)
-                        }
+                Plate {
+                    ForEach(Array(joinGuide.enumerated()), id: \.offset) { i, line in
+                        if i > 0 { Rule() }
+                        GuideRow(number: i + 1, text: line)
                     }
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    SectionLabel("This Phone")
                     Plate {
-                        HStack(spacing: 10) {
-                            robotMark
+                        HStack(spacing: Self.iconSpacing) {
+                            robotMark.frame(width: Self.iconWidth)
                             Text(robotLine)
                                 .font(.fetherData)
                                 .foregroundStyle(robotFound ? Theme.porcelain : Theme.porcelainDim)
@@ -148,12 +148,12 @@ struct OnboardingView: View {
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 14)
-                        .frame(minHeight: 52)
+                        .frame(minHeight: 44)
                         .accessibilityElement(children: .combine)
                         Rule()
                         // Says why the robot isn't answering, when the network name shows it.
                         HStack {
-                            NetworkLine(font: .fetherData)
+                            NetworkLine(font: .fetherData, spacing: Self.iconSpacing, iconWidth: Self.iconWidth)
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 14)
@@ -165,22 +165,25 @@ struct OnboardingView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(24)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
             .frame(maxWidth: 520, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
+        // Fits without scrolling at standard text sizes; scrolls only when larger text needs it.
+        .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 10) {
+            HStack(spacing: 16) {
+                Button("Back") { step = .team }
+                    .font(.fetherLabel)
+                    .foregroundStyle(Theme.porcelainDim)
+                    .frame(minWidth: Theme.minTouch, minHeight: Theme.minTouch)
                 // One button: Skip until the robot answers, then Continue.
                 Button(action: advance) {
                     Text(robotFound ? "Continue" : "Skip").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(InkButtonStyle(height: 50))
-                Button("Back") { step = .team }
-                    .font(.fetherLabel)
-                    .foregroundStyle(Theme.porcelainDim)
-                    .frame(minHeight: Theme.minTouch)
             }
             .padding(.horizontal, 24)
             .padding(.top, 10)
@@ -200,20 +203,17 @@ struct OnboardingView: View {
         let device = onSystemcore ? "Systemcore" : model.program == .ftc ? "Control Hub" : "radio"
         let network: String
         if onSystemcore {
-            network = "Join the network named SYSTEMCORE."
+            network = "the network named SYSTEMCORE"
         } else {
             let team = validTeam.map(String.init) ?? "1234"
             let example = model.program == .ftc ? "\(team)-RC" : "FRC-\(team)-NAME"
-            network = validTeam == nil
-                ? "Join the network with your team number in it, like \(example)."
-                : "Join the network with \(team) in it, like \(example)."
+            let number = validTeam == nil ? "your team number" : team
+            network = "the network with \(number) in it, like \(example)"
         }
         return [
-            "Turn on the robot and let it finish starting up. The \(device) can take a minute.",
-            "Open iOS Settings and tap Wi-Fi.",
-            network,
-            "Enter the network's password if it asks for one.",
-            "Come back to Fether and allow Local Network access when iOS asks. Fether can't reach the robot without it.",
+            "Turn on the robot. The \(device) can take a minute to start.",
+            "In Settings > Wi-Fi, join \(network).",
+            "Come back and allow Local Network access when iOS asks.",
         ]
     }
 
@@ -242,18 +242,17 @@ struct OnboardingView: View {
     private var robotLine: String {
         if ready { return "Robot found at \(trimmedHost)" }
         if robotFound { return "Robot found, no robot code running" }
-        return "Looking for the robot at \(trimmedHost)\u{2026}"
+        return "Looking for \(trimmedHost)\u{2026}"
     }
 
     private var statusNote: String {
         if ready { return "Connected. You're ready to drive." }
-        if robotFound { return "The phone is connected. Deploy or start your robot program before driving." }
+        if robotFound { return "Connected. Start your robot program before driving." }
         if model.wifiWarning != nil { return "Not reaching the robot. Tap the Wi-Fi line to see why." }
         if case .notAsked = model.wifi.reading {
-            return "Not reaching the robot yet. Tap Show Wi-Fi Name and Fether can check the network too."
+            return "No robot yet. Tap Show Wi-Fi Name to check the network too."
         }
-        return "Not reaching the robot yet. Check that it's fully started and that Fether has Local Network access "
-            + "in Settings > Privacy & Security > Local Network."
+        return "No robot yet. Check it has started and that Local Network is on for Fether in Settings."
     }
 
     private func advance() {
@@ -281,7 +280,7 @@ private struct GuideRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
         .accessibilityElement(children: .combine)
     }
 }
