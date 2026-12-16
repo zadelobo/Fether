@@ -126,9 +126,10 @@ final class AppModel {
     /// Reports Team Info once it has sat unchanged for `delay`, so a half-typed number is never sent.
     private func scheduleAdoptionReport(after delay: Duration) {
         adoptionTask?.cancel()
+        guard countTeam else { return }
         adoptionTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, self.countTeam else { return }
             await AdoptionReporter.reportIfNeeded(program: program, team: teamNumber)
         }
     }
@@ -260,6 +261,14 @@ final class AppModel {
     var hapticsOn: Bool {
         didSet { UserDefaults.standard.set(hapticsOn, forKey: Keys.haptics) }
     }
+
+    /// Whether Team Info may be sent to the adoption counter. On by default; Settings turns it off.
+    var countTeam: Bool {
+        didSet {
+            UserDefaults.standard.set(countTeam, forKey: Keys.countTeam)
+            if countTeam { scheduleAdoptionReport(after: .seconds(3)) } else { adoptionTask?.cancel() }
+        }
+    }
     var coachSeen: Bool {
         didSet { UserDefaults.standard.set(coachSeen, forKey: Keys.coachSeen) }
     }
@@ -332,6 +341,7 @@ final class AppModel {
         static let driverName = "driverName"
         static let deadZone = "deadZone"
         static let haptics = "haptics"
+        static let countTeam = "countTeam"
         static let coachSeen = "coachSeen"
         static let onboarded = "onboarded"
         /// Removed setting ("Act as Driver Station"); deleted from old installs.
@@ -346,6 +356,7 @@ final class AppModel {
         driverName = defaults.string(forKey: Keys.driverName) ?? String(UIDevice.current.name.prefix(24))
         deadZone = defaults.object(forKey: Keys.deadZone) as? Double ?? 0.08
         hapticsOn = defaults.object(forKey: Keys.haptics) as? Bool ?? true
+        countTeam = defaults.object(forKey: Keys.countTeam) as? Bool ?? true
         coachSeen = defaults.bool(forKey: Keys.coachSeen)
         // Installs from before onboarding existed have already set the app up; don't walk them through it.
         onboarded = defaults.object(forKey: Keys.onboarded) as? Bool

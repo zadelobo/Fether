@@ -116,8 +116,20 @@ struct SettingsTab: View {
                         ReadoutRow(label: "Protocol") { value("FRC Driver Station 2027") }
                         Rule()
                         ReadoutRow(label: "Ports") { value("UDP 1110 · TCP 1740") }
+                        Rule()
+                        InkToggle(title: "Count My Team", isOn: $model.countTeam)
+                        Rule()
+                        Link(destination: Self.privacyPolicy) {
+                            ReadoutRow(label: "Privacy Policy") {
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(.footnote, weight: .bold))
+                                    .foregroundStyle(Theme.porcelain)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    note("Fether counts how many teams use it. Your program and team number are the only things it collects.")
+                    note("Count My Team sends your program and team number once, so the developer can count how many teams use Fether. Nothing else is collected.")
                 }
             }
             .padding(20)
@@ -165,6 +177,9 @@ struct SettingsTab: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
     }
+
+    /// Served by the adoption counter worker (worker/index.js); the same URL goes in App Store Connect.
+    static let privacyPolicy = URL(string: "https://fether-teams.zadelobo.workers.dev/privacy")!
 
     private var appVersion: String {
         let info = Bundle.main.infoDictionary
