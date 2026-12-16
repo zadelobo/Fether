@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Step 3's picture: a phone turns a quarter to the right into the controller, then two thumbs
+/// Step 4's picture: a phone turns a quarter to the right into the controller, then two thumbs
 /// come up onto the sticks and nudge them, like the "hold it like this" card of touch-controller games.
 /// Loops; Reduce Motion shows the landed frame.
 struct TurningPhone: View {

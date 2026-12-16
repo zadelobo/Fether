@@ -1,18 +1,26 @@
 import SwiftUI
+import FetherCore
 
-/// First launch, step 1: team number. The tour of the panel tabs and the
-/// turn-sideways step follow on the real panel (`PanelTour`, `TurnSidewaysView`).
+/// First launch, step 1: team number; step 2: joining the robot's Wi-Fi. The tour of the panel tabs
+/// and the turn-sideways step follow on the real panel (`PanelTour`, `TurnSidewaysView`).
 struct OnboardingView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let landscape: Bool
 
+    private enum Step { case team, wifi }
+    @State private var step: Step = .team
     @FocusState private var teamFocused: Bool
 
     var body: some View {
         ZStack {
             Theme.enamel.ignoresSafeArea()
-            teamStep
+            switch step {
+            case .team: teamStep.transition(.opacity)
+            case .wifi: wifiStep.transition(.opacity)
+            }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: step)
     }
 
     // MARK: Step 1
@@ -65,12 +73,12 @@ struct OnboardingView: View {
         // Rides above the number pad, which has no return key.
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 10) {
-                Button(action: advance) {
+                Button(action: toWiFi) {
                     Text("Continue").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(InkButtonStyle(height: 50))
                     .disabled(validTeam == nil)
-                Button("Skip for Now", action: advance)
+                Button("Skip for Now", action: toWiFi)
                     .font(.fetherLabel)
                     .foregroundStyle(Theme.porcelainDim)
                     .frame(minHeight: Theme.minTouch)
@@ -103,15 +111,181 @@ struct OnboardingView: View {
         }
     }
 
-    private func advance() {
+    private func toWiFi() {
         teamFocused = false
+        step = .wifi
+    }
+
+    // MARK: Step 2
+
+    /// Shared by the two status rows so their icons and text line up.
+    private static let iconWidth: CGFloat = 20
+    private static let iconSpacing: CGFloat = 8
+
+    private var wifiStep: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                FetherWordmark()
+                OnboardingHeading(step: 2, title: "Join Robot Wi-Fi",
+                                  line: "The phone has to be on the robot's own network, not the school's or the venue's.")
+
+                Plate {
+                    ForEach(Array(joinGuide.enumerated()), id: \.offset) { i, line in
+                        if i > 0 { Rule() }
+                        GuideRow(number: i + 1, text: line)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Plate {
+                        HStack(spacing: Self.iconSpacing) {
+                            robotMark.frame(width: Self.iconWidth)
+                            Text(robotLine)
+                                .font(.fetherData)
+                                .foregroundStyle(robotFound ? Theme.porcelain : Theme.porcelainDim)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.8)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .accessibilityElement(children: .combine)
+                        Rule()
+                        // Says why the robot isn't answering, when the network name shows it.
+                        HStack {
+                            NetworkLine(font: .fetherData, spacing: Self.iconSpacing, iconWidth: Self.iconWidth)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                    }
+                    Text(statusNote)
+                        .font(.fetherCaption)
+                        .foregroundStyle(ready ? Theme.green : Theme.porcelainDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
+            .frame(maxWidth: 520, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.hidden)
+        // Fits without scrolling at standard text sizes; scrolls only when larger text needs it.
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom) {
+            HStack(spacing: 16) {
+                Button("Back") { step = .team }
+                    .font(.fetherLabel)
+                    .foregroundStyle(Theme.porcelainDim)
+                    .frame(minWidth: Theme.minTouch, minHeight: Theme.minTouch)
+                // One button: Skip until the robot answers, then Continue.
+                Button(action: advance) {
+                    Text(robotFound ? "Continue" : "Skip").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(InkButtonStyle(height: 50))
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
+            .frame(maxWidth: 520)
+            .frame(maxWidth: .infinity)
+            .background(Theme.enamel)
+        }
+    }
+
+    private var onSystemcore: Bool {
+        HostPreset.all.contains { $0.host == model.host.trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// The steps, named for the robot this phone is set up for.
+    private var joinGuide: [String] {
+        let device = onSystemcore ? "Systemcore" : model.program == .ftc ? "Control Hub" : "radio"
+        let network: String
+        if onSystemcore {
+            network = "the network named SYSTEMCORE"
+        } else {
+            let team = validTeam.map(String.init) ?? "1234"
+            let example = model.program == .ftc ? "\(team)-RC" : "FRC-\(team)-NAME"
+            let number = validTeam == nil ? "your team number" : team
+            network = "the network with \(number) in it, like \(example)"
+        }
+        return [
+            "Turn on the robot. The \(device) can take a minute to start.",
+            "In Settings > Wi-Fi, join \(network).",
+            "Come back and allow Local Network access when iOS asks.",
+        ]
+    }
+
+    private var trimmedHost: String { model.host.trimmingCharacters(in: .whitespaces) }
+
+    /// The robot is answering Fether at the address it's set to: proof the phone is on the right network.
+    private var robotFound: Bool { model.connection.isConnected }
+    private var ready: Bool { robotFound && model.robotCodeRunning }
+
+    @ViewBuilder private var robotMark: some View {
+        if ready {
+            Image(systemName: "checkmark")
+                .font(.system(.footnote, weight: .bold))
+                .foregroundStyle(Theme.green)
+        } else if robotFound {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(.footnote, weight: .bold))
+                .foregroundStyle(Theme.amber)
+        } else {
+            ProgressView()
+                .controlSize(.small)
+                .tint(Theme.porcelainDim)
+        }
+    }
+
+    private var robotLine: String {
+        if ready { return "Robot found at \(trimmedHost)" }
+        if robotFound { return "Robot found, no robot code running" }
+        return "Looking for \(trimmedHost)\u{2026}"
+    }
+
+    private var statusNote: String {
+        if ready { return "Connected. You're ready to drive." }
+        if robotFound { return "Connected. Start your robot program before driving." }
+        if model.wifiWarning != nil { return "Not reaching the robot. Tap the Wi-Fi line to see why." }
+        if case .notAsked = model.wifi.reading {
+            return "No robot yet. Tap Show Wi-Fi Name to check the network too."
+        }
+        return "No robot yet. Check it has started and that Local Network is on for Fether in Settings."
+    }
+
+    private func advance() {
         // The tour needs the upright panel; already sideways, go straight to the controller.
         if landscape { model.finishOnboarding() } else { model.tour = .drive }
     }
 
 }
 
-/// "STEP n OF 3", a title and a line of explanation.
+/// One numbered line of a how-to inside a Plate.
+private struct GuideRow: View {
+    let number: Int
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text("\(number)")
+                .font(.fetherData)
+                .foregroundStyle(Theme.porcelainDim)
+                .frame(minWidth: 14, alignment: .leading)
+            Text(text)
+                .font(.fetherBody)
+                .foregroundStyle(Theme.porcelain)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// "STEP n OF 4", a title and a line of explanation.
 struct OnboardingHeading: View {
     let step: Int
     let title: String
@@ -120,7 +294,7 @@ struct OnboardingHeading: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("STEP \(step) OF 3")
+            Text("STEP \(step) OF 4")
                 .font(.fetherOverline)
                 .tracking(1.2)
                 .foregroundStyle(Theme.porcelainDim)
@@ -138,7 +312,7 @@ struct OnboardingHeading: View {
     }
 }
 
-/// Step 2 runs on the real panel: one card per tab. Step 3 is turning sideways.
+/// Step 3 runs on the real panel: one card per tab. Step 4 is turning sideways.
 enum TourStep: Int, CaseIterable {
     case drive, log, settings, turn
 
@@ -202,7 +376,7 @@ struct PanelTour: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 18) {
-            OnboardingHeading(step: 2, title: tab.title, line: step.line, titleFont: .fetherTitle)
+            OnboardingHeading(step: 3, title: tab.title, line: step.line, titleFont: .fetherTitle)
             HStack {
                 if let previous = step.previous {
                     Button("Back") { model.tour = previous }
@@ -234,7 +408,7 @@ private struct Caret: Shape {
     }
 }
 
-/// Step 3: turning the phone sideways finishes onboarding (ContentView watches the rotation).
+/// Step 4: turning the phone sideways finishes onboarding (ContentView watches the rotation).
 struct TurnSidewaysView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -248,7 +422,7 @@ struct TurnSidewaysView: View {
                 TurningPhone(animate: !reduceMotion)
                     .frame(maxWidth: .infinity)
                 Spacer(minLength: 24)
-                OnboardingHeading(step: 3, title: "Turn Sideways",
+                OnboardingHeading(step: 4, title: "Turn Sideways",
                                   line: "The horizontal view gives you an on-screen controller. Turn the phone vertical at any time to come back to these tabs.")
                 Spacer(minLength: 24)
                 Button("Back") { model.tour = .settings }

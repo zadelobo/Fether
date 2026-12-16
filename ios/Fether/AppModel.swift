@@ -300,10 +300,24 @@ final class AppModel {
     let gamepads = GamepadManager()
     let wifi = WiFiMonitor()
 
-    /// Whether the phone's Wi-Fi looks like the robot's network, or nil when there's nothing to check.
-    var wifiMatches: Bool? {
-        guard case let .network(ssid) = wifi.reading else { return nil }
-        return WiFiMonitor.matches(ssid: ssid, host: host, program: program, team: teamNumber)
+    /// Why the phone's Wi-Fi doesn't look like the robot's network, or nil when it does or there's nothing to check.
+    var wifiWarning: WiFiMonitor.Warning? {
+        WiFiMonitor.warning(for: wifi.reading, host: host, program: program, team: teamNumber,
+                            driven: wifi.drivenNetworks)
+    }
+
+    func applyWiFiFix(_ fix: WiFiMonitor.Fix) {
+        switch fix {
+        case let .join(networks):
+            wifi.join(networks)
+        case .showName:
+            wifi.tap()
+        case .useSystemcore:
+            host = HostPreset.all[0].host
+        case let .useRadio(p):
+            program = p
+            if let radioHost { host = radioHost }
+        }
     }
 
     /// A connected controller always drives; touch comes back when it disconnects.
@@ -437,6 +451,7 @@ final class AppModel {
                 self.robotState = status.robotState
                 self.robotCodeRunning = status.codeRunning
                 self.robotBattery = battery
+                if DebugPreview.glow == nil, self.glow == .enabled { self.wifi.rememberDriven() }
             }
         }
         s.onConsole = { [weak self] level, text in
