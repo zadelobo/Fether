@@ -121,6 +121,44 @@ struct FetherWordmark: View {
     }
 }
 
+/// The top bar with the wordmark. Every upright screen uses it, so the wordmark never moves between them.
+struct FetherHeader<Trailing: View>: View {
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack {
+            FetherWordmark()
+            Spacer()
+            trailing
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
+    }
+}
+
+extension FetherHeader where Trailing == EmptyView {
+    init() { self.init { EmptyView() } }
+}
+
+/// A vertical scroll view with a hairline along its top edge, shown only once content has
+/// scrolled under it. It separates the scrolling page from whatever is fixed above.
+struct RuledScrollView<Content: View>: View {
+    @ViewBuilder var content: Content
+    @State private var scrolled = false
+
+    var body: some View {
+        ScrollView {
+            content
+                .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < -0.5 }
+                    action: { scrolled = $0 }
+        }
+        .overlay(alignment: .top) {
+            Theme.hairline.frame(height: 1).opacity(scrolled ? 1 : 0)
+        }
+    }
+}
+
 /// State drawn as a mark in a fixed cell, so it never rests on color alone:
 /// filled holds, hollow is waiting, crossed is a fault.
 enum StationState: Equatable {

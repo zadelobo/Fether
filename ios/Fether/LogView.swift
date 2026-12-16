@@ -19,9 +19,8 @@ struct LogTab: View {
             controls
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-            Theme.hairline.frame(height: 1)
             ScrollViewReader { proxy in
-                ScrollView {
+                RuledScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
                         ForEach(entries) { entry in
                             row(entry).id(entry.id)

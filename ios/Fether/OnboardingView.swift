@@ -11,13 +11,19 @@ struct OnboardingView: View {
     private enum Step { case team, wifi }
     @State private var step: Step = .team
     @FocusState private var teamFocused: Bool
+    @State private var showHelp = false
 
     var body: some View {
         ZStack {
             Theme.enamel.ignoresSafeArea()
-            switch step {
-            case .team: teamStep.transition(.opacity)
-            case .wifi: wifiStep.transition(.opacity)
+            VStack(spacing: 0) {
+                FetherHeader()
+                ZStack {
+                    switch step {
+                    case .team: teamStep.transition(.opacity)
+                    case .wifi: wifiStep.transition(.opacity)
+                    }
+                }
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: step)
@@ -29,7 +35,6 @@ struct OnboardingView: View {
         @Bindable var model = model
         return ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                FetherWordmark()
                 OnboardingHeading(step: 1, title: "Your Team",
                                   line: "Fether finds your robot on the field radio from your team number.")
 
@@ -64,7 +69,8 @@ struct OnboardingView: View {
                     .foregroundStyle(Theme.porcelainDim)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(24)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
             .frame(maxWidth: 520, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
@@ -83,7 +89,7 @@ struct OnboardingView: View {
                     .foregroundStyle(Theme.porcelainDim)
                     .frame(minHeight: Theme.minTouch)
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 20)
             .padding(.top, 10)
             .padding(.bottom, 8)
             .frame(maxWidth: 520)
@@ -125,7 +131,6 @@ struct OnboardingView: View {
     private var wifiStep: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                FetherWordmark()
                 OnboardingHeading(step: 2, title: "Join Robot Wi-Fi",
                                   line: "The phone has to be on the robot's own network, not the school's or the venue's.")
 
@@ -159,20 +164,26 @@ struct OnboardingView: View {
                         .padding(.horizontal, 14)
                         .frame(minHeight: 44)
                     }
-                    Text(statusNote)
-                        .font(.fetherCaption)
-                        .foregroundStyle(ready ? Theme.green : Theme.porcelainDim)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if robotFound {
+                        Text(statusNote)
+                            .font(.fetherCaption)
+                            .foregroundStyle(ready ? Theme.green : Theme.porcelainDim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        troubleshootingLink
+                    }
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 16)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
             .frame(maxWidth: 520, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
         // Fits without scrolling at standard text sizes; scrolls only when larger text needs it.
         .scrollBounceBehavior(.basedOnSize)
+        // Presented from the whole step, so finding the robot doesn't close the sheet mid-read.
+        .sheet(isPresented: $showHelp) { TroubleshootingSheet() }
         .safeAreaInset(edge: .bottom) {
             HStack(spacing: 16) {
                 Button("Back") { step = .team }
@@ -185,7 +196,7 @@ struct OnboardingView: View {
                 }
                 .buttonStyle(InkButtonStyle(height: 50))
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 20)
             .padding(.top, 10)
             .padding(.bottom, 8)
             .frame(maxWidth: 520)
@@ -245,14 +256,25 @@ struct OnboardingView: View {
         return "Looking for \(trimmedHost)\u{2026}"
     }
 
+    /// Shown only once the robot is answering; until then it's the troubleshooting link.
     private var statusNote: String {
-        if ready { return "Connected. You're ready to drive." }
-        if robotFound { return "Connected. Start your robot program before driving." }
-        if model.wifiWarning != nil { return "Not reaching the robot. Tap the Wi-Fi line to see why." }
-        if case .notAsked = model.wifi.reading {
-            return "No robot yet. Tap Show Wi-Fi Name to check the network too."
+        ready ? "Connected. You're ready to drive." : "Connected. Start your robot program before driving."
+    }
+
+    private var troubleshootingLink: some View {
+        Button {
+            showHelp = true
+        } label: {
+            Text("Not reaching robot? See \(Text("troubleshooting tips").underline())")
+                .font(.fetherCaption)
+                .foregroundStyle(Theme.porcelainDim)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // A full-size tap target without pushing the line away from the box above.
+                .contentShape(Rectangle().inset(by: -14))
         }
-        return "No robot yet. Check it has started and that Local Network is on for Fether in Settings."
+        .buttonStyle(.plain)
     }
 
     private func advance() {
@@ -416,23 +438,26 @@ struct TurnSidewaysView: View {
     var body: some View {
         ZStack {
             Theme.enamel.ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 0) {
-                FetherWordmark()
-                Spacer(minLength: 24)
-                TurningPhone(animate: !reduceMotion)
-                    .frame(maxWidth: .infinity)
-                Spacer(minLength: 24)
-                OnboardingHeading(step: 4, title: "Turn Sideways",
-                                  line: "The horizontal view gives you an on-screen controller. Turn the phone vertical at any time to come back to these tabs.")
-                Spacer(minLength: 24)
-                Button("Back") { model.tour = .settings }
-                    .font(.fetherLabel)
-                    .foregroundStyle(Theme.porcelainDim)
-                    .frame(minHeight: Theme.minTouch)
+            VStack(spacing: 0) {
+                FetherHeader()
+                VStack(alignment: .leading, spacing: 0) {
+                    Spacer(minLength: 24)
+                    TurningPhone(animate: !reduceMotion)
+                        .frame(maxWidth: .infinity)
+                    Spacer(minLength: 24)
+                    OnboardingHeading(step: 4, title: "Turn Sideways",
+                                      line: "The horizontal view gives you an on-screen controller. Turn the phone vertical at any time to come back to these tabs.")
+                    Spacer(minLength: 24)
+                    Button("Back") { model.tour = .settings }
+                        .font(.fetherLabel)
+                        .foregroundStyle(Theme.porcelainDim)
+                        .frame(minHeight: Theme.minTouch)
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 24)
+                .frame(maxWidth: 520)
+                .frame(maxWidth: .infinity)
             }
-            .padding(24)
-            .frame(maxWidth: 520)
-            .frame(maxWidth: .infinity)
         }
     }
 }

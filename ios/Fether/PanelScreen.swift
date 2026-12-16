@@ -13,10 +13,6 @@ struct PanelScreen: View {
             EdgeGlow(glow: model.glow)
             VStack(spacing: 0) {
                 PanelHeader()
-                    .padding(.horizontal, 20)
-                    .padding(.top, 6)
-                    .padding(.bottom, 10)
-                Theme.hairline.frame(height: 1)
                 Group {
                     switch tab {
                     case .drive: DriveTab()
@@ -67,9 +63,7 @@ private struct PanelHeader: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        HStack {
-            FetherWordmark()
-            Spacer()
+        FetherHeader {
             HStack(spacing: 8) {
                 StationMark(state: model.glow.mark, size: 12, color: model.glow.color)
                 Text(model.glow.title)
@@ -124,7 +118,7 @@ struct DriveTab: View {
 
     var body: some View {
         @Bindable var model = model
-        ScrollView {
+        RuledScrollView {
             VStack(spacing: 22) {
                 StateHeadline()
                 EnablePair()
@@ -343,7 +337,7 @@ struct TroubleshootingButton: View {
     }
 }
 
-private struct TroubleshootingSheet: View {
+struct TroubleshootingSheet: View {
     @Environment(\.dismiss) private var dismiss
     /// Side margin for the header and body, so the text lines up under the title.
     private static let inset: CGFloat = 28
@@ -365,8 +359,8 @@ private struct TroubleshootingSheet: View {
             // Clear of the sheet's rounded corners and the drag indicator.
             .padding(.horizontal, Self.inset)
             .padding(.top, 20)
-            Theme.hairline.frame(height: 1).padding(.top, 8)
-            ScrollView {
+            .padding(.bottom, 8)
+            RuledScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("This phone is the robot's Driver Station: it enables the robot and sends a controller, so no laptop is needed.")
                         .font(.fetherBody)

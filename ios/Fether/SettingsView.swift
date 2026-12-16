@@ -10,7 +10,7 @@ struct SettingsTab: View {
 
     var body: some View {
         @Bindable var model = model
-        ScrollView {
+        RuledScrollView {
             VStack(spacing: 22) {
                 VStack(spacing: 8) {
                     SectionLabel("Team Info")
