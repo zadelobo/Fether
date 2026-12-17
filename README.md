@@ -150,7 +150,7 @@ brew install xcodegen
 cd ios && xcodegen
 ```
 
-Open `ios/Fether.xcodeproj`, select your team under Signing & Capabilities, change the bundle identifier (`com.boscostixs.Fether`) to one your team owns, and run on an iPhone. Distribution (TestFlight or App Store) is not set up yet.
+Open `ios/Fether.xcodeproj`, select your team under Signing & Capabilities, change the bundle identifier (`com.boscostixs.Fether`) to one your team owns, and run on an iPhone.
 
 ### Connecting
 
@@ -189,7 +189,7 @@ In portrait the touch pad isn't on screen, so touch input reads neutral; a game 
 
 Plug a controller into the iPhone's USB-C port (or Lightning through Apple's Lightning to USB 3 Camera Adapter), or pair it over Bluetooth. iOS recognizes these over either link: Xbox Wireless/Series, PlayStation DualSense and DualShock 4, Nintendo Switch Pro, and MFi controllers. A connected controller always drives: the on-screen pad becomes a live mirror of it, and touch comes back when it disconnects.
 
-iOS gives apps no raw USB HID access, so a generic USB gamepad that iOS itself does not recognize (most DirectInput or "PC" pads) cannot be used by this or any App Store app. With several controllers connected, the one touched last drives.
+iOS gives apps no raw USB HID access, so a generic USB gamepad that iOS itself does not recognize (most DirectInput or "PC" pads) cannot be used by this or any iOS app. With several controllers connected, the one touched last drives.
 
 Robot code sees the phone as one Xbox controller on port 0 (`XboxController(0)`, `CommandXboxController(0)`), named `Fether-<driver name>`, whatever is driving it. Button numbers are WPILib 2027's, which start at 0:
 
@@ -240,14 +240,10 @@ cd ios/Packages/FetherCore && swift build && swift test
 | iOS app (`ios/Fether/`) | Builds for the Simulator with no new warnings. In the iOS Simulator against the robot: connected ("Live · 1 ms"), robot state and battery shown; sent to the background and back within 2 s, it stopped sending (the daemon's watchdog fired), then reconnected without being blocked. On a physical iPhone against the robot, checked by hand: enabling and driving, the three-finger enable and disable gestures, and robot log lines in the Log tab. **Not verified by hand:** backgrounding while enabled, a controller plugged in mid-drive, and haptics |
 | Not verified at all | Driving on the floor; an official (non-Pi) Systemcore; a real battery reading checked against a meter; Driver Station versions other than 2027.0.0-alpha-8 |
 
-## Open questions
+## Known issues
 
-- Systemcore's address on the robot radio network (verify on hardware; the AP default is `172.30.0.1`)
 - The protocol comes from an alpha Driver Station and a beta Systemcore image; a later release may change it. If the robot stops responding after an update, capture the official Driver Station again and compare with [Driver Station protocol](#driver-station-protocol) (the fixtures and tests make a diff easy)
 - Inferred fields: control bytes 2, 4 (`0x40`) and 15, status byte 4 bits other than `0x20`, the battery tag, the `0x1b` liveness message, and the warning/error flag. They are sent as the official Driver Station sends them
-- POV encoding: a gamepad's D-pad travels as buttons, so POVs were never seen; generic joysticks with hats would need it
-- WPILib simulation was not tried with this protocol, so the "This device" preset (Simulator + WPILib sim) may not connect
-- Distribution: TestFlight for the team, or a public App Store release
 
 ## License
 
