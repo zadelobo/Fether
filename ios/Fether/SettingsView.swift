@@ -109,6 +109,34 @@ struct SettingsTab: View {
                 }
 
                 VStack(spacing: 8) {
+                    SectionLabel("Help")
+                    Plate {
+                        Button { model.showTroubleshooting = true } label: {
+                            ReadoutRow(label: "Troubleshooting") {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(.footnote, weight: .bold))
+                                    .foregroundStyle(Theme.porcelain)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(.isButton)
+                        Rule()
+                        Button { model.confirmRestartOnboarding = true } label: {
+                            ReadoutRow(label: "Restart Onboarding") {
+                                Image(systemName: "arrow.counterclockwise")
+                                    .font(.system(.footnote, weight: .bold))
+                                    .foregroundStyle(Theme.porcelain)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(.isButton)
+                    }
+                    note("Your team number and settings are kept.")
+                }
+
+                VStack(spacing: 8) {
                     SectionLabel("About")
                     Plate {
                         ReadoutRow(label: "App") { value(appVersion) }

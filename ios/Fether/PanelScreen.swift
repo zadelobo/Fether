@@ -319,11 +319,11 @@ private struct ControllerReadout: View {
 
 /// The ? that opens the troubleshooting sheet, on the Drive tab and the controller.
 struct TroubleshootingButton: View {
-    @State private var showHelp = false
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         Button {
-            showHelp = true
+            model.showTroubleshooting = true
         } label: {
             Image(systemName: "questionmark.circle")
                 .font(.system(.title3))
@@ -333,7 +333,71 @@ struct TroubleshootingButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Troubleshooting")
-        .sheet(isPresented: $showHelp) { TroubleshootingSheet() }
+    }
+}
+
+/// A branded sheet for one explanation or confirmation: the Troubleshooting sheet's header,
+/// a scrolling body, and an optional main action. Replaces the system alert.
+struct InfoSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let message: String
+    /// The main action's label, when there is one. It runs after the sheet closes.
+    var action: String?
+    /// The header button that closes without acting.
+    var dismissLabel = "Done"
+    var perform: () -> Void = {}
+
+    private static let inset: CGFloat = 28
+    /// The header's and the text's heights, once measured; the sheet is exactly as tall as both.
+    @State private var headerHeight: CGFloat = 70
+    @State private var textHeight: CGFloat = 200
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(title)
+                    .font(.fetherHeadline)
+                    .foregroundStyle(Theme.porcelain)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button(dismissLabel) { dismiss() }
+                    .font(.fetherAction)
+                    .fetherChromeType()
+                    .foregroundStyle(Theme.porcelain)
+                    .frame(minHeight: Theme.minTouch)
+            }
+            .padding(.horizontal, Self.inset)
+            .padding(.top, 20)
+            .padding(.bottom, 8)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+            RuledScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    Text(message)
+                        .font(.fetherBody)
+                        .foregroundStyle(Theme.porcelain)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let action {
+                        Button {
+                            dismiss()
+                            perform()
+                        } label: {
+                            Text(action).frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(InkButtonStyle(height: 50))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Self.inset)
+                .padding(.vertical, 20)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
+            }
+            .scrollIndicators(.hidden)
+        }
+        .background(Theme.enamel.ignoresSafeArea())
+        .presentationDetents([.height(headerHeight + textHeight)])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Theme.enamel)
     }
 }
 
@@ -365,10 +429,43 @@ struct TroubleshootingSheet: View {
                     Text("This phone is the robot's Driver Station: it enables the robot and sends a controller, so no laptop is needed.")
                         .font(.fetherBody)
                         .foregroundStyle(Theme.porcelain)
+                    group("Connecting")
                     item("Stuck on connecting",
-                         "Join the robot's Wi-Fi, and make sure Fether has Local Network access in Settings > Privacy & Security > Local Network.")
+                         "Join the robot's Wi-Fi, then check the host in Settings: pick the Systemcore AP preset (172.30.0.1), or enter your team number for the robot radio. No round-trip time on the status pill means no connection.")
+                    item("Local Network access",
+                         "If you declined the prompt, nothing connects. Turn Fether on in Settings > Privacy & Security > Local Network.")
+                    item("Amber Wi-Fi line",
+                         "Tap it to see why: Wi-Fi off or not joined, the wrong network, or a connection setting that doesn't fit the network you're on. Where it can, it offers a one-tap fix, and it remembers the last five networks the robot was driven on.")
                     item("Won't connect or enable",
-                         "Close the official Driver Station first: a Systemcore listens to one at a time.")
+                         "Close the official Driver Station first: a Systemcore listens to one at a time. If another sender was active, the robot ignores this phone until that one has been silent for 5 seconds.")
+
+                    group("The robot")
+                    item("\"No Robot Code\"",
+                         "The robot program isn't running: it crashed or is still starting. The Log tab shows its output, including tracebacks.")
+                    item("Enabled, but nothing moves",
+                         "Fether is doing its part when the robot reports enabled. Check the robot's own logs for a CAN or motor controller problem. On community Raspberry Pi images with a CAN FD HAT, the bus can go bus-off: put can_s0=classic 1000000 in /etc/can_bus_mode on the robot and reboot.")
+                    item("Robot won't enable after an e-stop",
+                         "The official Driver Station's e-stop (spacebar) latches on the Systemcore until its daemon restarts: run sudo systemctl restart mrccomm, or reboot the robot. Fether never sends an e-stop.")
+                    item("Disabled after robot code restarts",
+                         "By design. When robot code stops or restarts, Fether disables, and you enable again on purpose.")
+
+                    group("Controls")
+                    item("Enable and disable",
+                         "Enable: three fingers down and swipe up, to about half the screen. Lifting early cancels. Disable: touch with three fingers. In portrait, use the ENABLE and DISABLE buttons on the Drive tab.")
+                    item("Dropped back to disabled",
+                         "Losing the connection, a reconnect, locking the phone, switching apps, and changing mode all disable the robot. If the robot stops hearing the phone, its motors cut within about 0.2 seconds.")
+                    item("Touch input does nothing in portrait",
+                         "The touch pad is only on screen in landscape. A game controller still drives in portrait.")
+                    item("Robot ignores a held stick",
+                         "After every connect, and when the input device changes, Fether sends zeros until the sticks have been neutral once. Release them and it takes over.")
+
+                    group("Game controllers")
+                    item("Controller not detected",
+                         "Plug it into the USB-C port or pair it over Bluetooth. iOS recognizes Xbox, PlayStation DualSense and DualShock 4, Switch Pro and MFi controllers. Generic USB or DirectInput pads aren't supported by any App Store app.")
+                    item("Wrong buttons in robot code",
+                         "WPILib 2027 numbers buttons from 0, and the D-pad is buttons 11 to 14, not a POV. The Xbox/Guide button is never sent. Read the controller as XboxController(0) or CommandXboxController(0).")
+                    item("Two controllers",
+                         "The one touched last drives.")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -381,6 +478,14 @@ struct TroubleshootingSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationBackground(Theme.enamel)
+    }
+
+    private func group(_ title: String) -> some View {
+        Text(title)
+            .font(.fetherHeadline)
+            .foregroundStyle(Theme.porcelain)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.top, 8)
     }
 
     private func item(_ title: String, _ body: String) -> some View {

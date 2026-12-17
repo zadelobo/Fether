@@ -56,42 +56,50 @@ struct ControllerScreen: View {
     }
 }
 
-/// Bottom-left: link state, round trip, robot battery, and the troubleshooting button.
+/// Bottom-left, a 3x3 table with each item centered in its cell:
+/// status mark | headline (two cells), help button | ping | battery, Wi-Fi (all three).
 struct StatusCluster: View {
     @Environment(AppModel.self) private var model
+    /// The first column is as wide as the first row is tall, so its top cell is a square.
+    private static let cell: CGFloat = 24
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // On its own line so it never takes width from the headline. The negative
-            // padding lines the drawn circle up with the status mark below, and trims the
-            // touch frame's empty space so the stack reads as one even column.
-            TroubleshootingButton()
-                .padding(.leading, -12)
-                .padding(.bottom, -10)
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    StationMark(state: model.glow.mark, size: 13, color: model.glow.color)
-                    Text(headline)
-                        .font(.fetherAction)
-                        .fetherChromeType()
-                        .foregroundStyle(Theme.porcelain)
-                        // One line always: shrink before wrapping (large text sizes, long states).
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                }
-                HStack(spacing: 14) {
-                    Text(ping).foregroundStyle(Theme.porcelainDim)
-                    BatteryReadout(volts: model.robotBattery)
-                }
-                .font(.fetherCaption)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
+        Grid(horizontalSpacing: 10, verticalSpacing: 4) {
+            GridRow {
+                StationMark(state: model.glow.mark, size: 13, color: model.glow.color)
+                    .frame(width: Self.cell, height: Self.cell)
+                Text(headline)
+                    .font(.fetherAction)
+                    .fetherChromeType()
+                    .foregroundStyle(Theme.porcelain)
+                    // One line always: shrink before wrapping (large text sizes, long states).
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .frame(height: Self.cell)
+                    .gridCellColumns(2)
             }
-            .accessibilityElement(children: .combine)
-            // Room for the box it wears while the name is hidden.
-            NetworkLine().padding(.top, 4)
+            GridRow {
+                // The touch frame's empty space is trimmed so the row reads as one line.
+                TroubleshootingButton()
+                    .padding(.vertical, -10)
+                    .padding(.horizontal, -(Theme.minTouch - Self.cell) / 2)
+                Text(ping).foregroundStyle(Theme.porcelainDim)
+                    .font(.fetherCaption)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                BatteryReadout(volts: model.robotBattery)
+                    .font(.fetherCaption)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            GridRow {
+                // Room for the box it wears while the name is hidden.
+                NetworkLine()
+                    .padding(.top, 4)
+                    .gridCellColumns(3)
+            }
         }
-        // The Wi-Fi line's box draws 6 pt below its text; lift the column so the box's
+        // The Wi-Fi line's box draws 6 pt below its text; lift the table so the box's
         // bottom edge sits on the stick pads' bottom edge, like the mode label opposite.
         .padding(.bottom, 6)
     }
@@ -120,11 +128,6 @@ struct NetworkLine: View {
     /// Fixes the icon's width, to line the text up with rows above or below.
     var iconWidth: CGFloat?
 
-    /// The warning being explained, held still while the alert is up even as the network is re-read.
-    @State private var explaining: WiFiMonitor.Warning?
-    /// Why the name is hidden, while that pop-up is up.
-    @State private var explainingName: WiFiMonitor.Warning?
-
     var body: some View {
         Button(action: tap) {
             HStack(spacing: spacing) {
@@ -151,28 +154,9 @@ struct NetworkLine: View {
         .disabled(!tappable)
         .accessibilityLabel(accessibilityText)
         .accessibilityHint(warning == nil && nameExplanation == nil ? "" : "Shows why")
-        .alert(explaining?.title ?? "",
-               isPresented: Binding(get: { explaining != nil }, set: { if !$0 { explaining = nil } }),
-               presenting: explaining) { shown in
-            if let fix = shown.fix {
-                Button(fix.label) { model.applyWiFiFix(fix) }
-            }
-            Button("OK", role: .cancel) {}
-        } message: { shown in
-            Text(shown.message)
-        }
-        // Not an alert: iOS aligns an alert's title to the leading edge.
-        .fullScreenCover(item: $explainingName) { shown in
-            NamePopup(title: shown.title, message: shown.message, action: shown.fix?.label ?? "Continue") {
-                present(nil)
-                if let fix = shown.fix { model.applyWiFiFix(fix) }
-            } dismiss: {
-                present(nil)
-            }
-        }
         .onChange(of: model.wifi.joinFailure) { _, failure in
             guard let failure else { return }
-            explaining = WiFiMonitor.Warning(title: "Couldn't Join", message: failure)
+            model.wifiExplaining = WiFiMonitor.Warning(title: "Couldn't Join", message: failure)
             model.wifi.joinFailure = nil
         }
         .onAppear(perform: model.wifi.start)
@@ -187,17 +171,18 @@ struct NetworkLine: View {
 
     private func tap() {
         if let warning {
-            explaining = warning
+            model.wifiExplaining = warning
         } else {
             present(nameExplanation)
         }
     }
 
-    /// Shows or hides the pop-up without the cover's slide, so it appears in place.
+    /// Shows the pop-up without the cover's slide, so it appears in place.
+    /// ContentView presents it, since this line can sit where a presentation fails in portrait.
     private func present(_ explanation: WiFiMonitor.Warning?) {
         var transaction = Transaction()
         transaction.disablesAnimations = true
-        withTransaction(transaction) { explainingName = explanation }
+        withTransaction(transaction) { model.wifiNameExplaining = explanation }
     }
 
     private var tappable: Bool {
@@ -243,7 +228,7 @@ struct NetworkLine: View {
 }
 
 /// A centered pop-up over a dimmed screen, with one action and a way out.
-private struct NamePopup: View {
+struct NamePopup: View {
     let title: String
     let message: String
     let action: String

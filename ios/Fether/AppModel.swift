@@ -288,6 +288,21 @@ final class AppModel {
         panelStartsOnDrive = true
     }
 
+    /// Presented from ContentView so the panel and the controller share one sheet and one alert.
+    var showTroubleshooting = false
+    var confirmRestartOnboarding = false
+    /// The Wi-Fi warning being explained, held still while the sheet is up even as the network is re-read.
+    var wifiExplaining: WiFiMonitor.Warning?
+    /// Why the Wi-Fi name is hidden, while its centered pop-up is up.
+    var wifiNameExplaining: WiFiMonitor.Warning?
+
+    /// Replays the first-launch tour from the team step; settings are kept.
+    func restartOnboarding() {
+        tour = nil
+        coachSeen = false
+        onboarded = false
+    }
+
     // MARK: Log
 
     private(set) var log = LogBook()

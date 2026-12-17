@@ -11,7 +11,6 @@ struct OnboardingView: View {
     private enum Step { case team, wifi }
     @State private var step: Step = .team
     @FocusState private var teamFocused: Bool
-    @State private var showHelp = false
 
     var body: some View {
         ZStack {
@@ -182,8 +181,6 @@ struct OnboardingView: View {
         .scrollIndicators(.hidden)
         // Fits without scrolling at standard text sizes; scrolls only when larger text needs it.
         .scrollBounceBehavior(.basedOnSize)
-        // Presented from the whole step, so finding the robot doesn't close the sheet mid-read.
-        .sheet(isPresented: $showHelp) { TroubleshootingSheet() }
         .safeAreaInset(edge: .bottom) {
             HStack(spacing: 16) {
                 Button("Back") { step = .team }
@@ -263,7 +260,7 @@ struct OnboardingView: View {
 
     private var troubleshootingLink: some View {
         Button {
-            showHelp = true
+            model.showTroubleshooting = true
         } label: {
             Text("Not reaching robot? See \(Text("troubleshooting tips").underline())")
                 .font(.fetherCaption)

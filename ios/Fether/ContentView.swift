@@ -11,7 +11,15 @@ struct ContentView: View {
     private static let controllerMaxType = DynamicTypeSize.xxxLarge
     private static let panelMaxType = DynamicTypeSize.accessibility3
 
+    /// Closes the name pop-up without the cover's slide, so it leaves in place.
+    private func closeNamePopup() {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { model.wifiNameExplaining = nil }
+    }
+
     var body: some View {
+        @Bindable var model = model
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height || DebugPreview.forceLandscape
             ZStack {
@@ -61,6 +69,27 @@ struct ContentView: View {
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { model.finishOnboarding() }
                 }
             }
+        }
+        .sheet(isPresented: $model.showTroubleshooting) { TroubleshootingSheet() }
+        .sheet(item: $model.wifiExplaining) { shown in
+            InfoSheet(title: shown.title, message: shown.message, action: shown.fix?.label) {
+                if let fix = shown.fix { model.applyWiFiFix(fix) }
+            }
+        }
+        // Not an alert: iOS aligns an alert's title to the leading edge.
+        .fullScreenCover(item: $model.wifiNameExplaining) { shown in
+            NamePopup(title: shown.title, message: shown.message, action: shown.fix?.label ?? "Continue") {
+                closeNamePopup()
+                if let fix = shown.fix { model.applyWiFiFix(fix) }
+            } dismiss: {
+                closeNamePopup()
+            }
+        }
+        .sheet(isPresented: $model.confirmRestartOnboarding) {
+            InfoSheet(title: "Restart onboarding?",
+                      message: "The first-launch tour runs again. Your settings are kept.",
+                      action: "Restart",
+                      dismissLabel: "Cancel") { model.restartOnboarding() }
         }
         .onChange(of: model.gamepads.active?.id) { old, new in
             guard new == nil, old != nil else { return }
