@@ -248,3 +248,7 @@ cd ios/Packages/FetherCore && swift build && swift test
 - POV encoding: a gamepad's D-pad travels as buttons, so POVs were never seen; generic joysticks with hats would need it
 - WPILib simulation was not tried with this protocol, so the "This device" preset (Simulator + WPILib sim) may not connect
 - Distribution: TestFlight for the team, or a public App Store release
+
+## License
+
+Fether is licensed under the [Apache License 2.0](LICENSE). The Fether name and the feather logo are not covered by the license: if you publish a modified version, give it a different name and icon. See [NOTICE](NOTICE).
