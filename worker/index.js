@@ -3,7 +3,7 @@
 
 const MAX_TEAM = { FRC: 25599, FTC: 99999 };
 
-// Linked from the app's Settings and from App Store Connect. Keep it in step with
+// Keep it in step with
 // what the app sends (ios/Fether/AdoptionReporter.swift) and PrivacyInfo.xcprivacy.
 const PRIVACY_HTML = `<!doctype html>
 <html lang="en">

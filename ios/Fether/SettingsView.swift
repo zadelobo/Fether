@@ -179,7 +179,7 @@ struct SettingsTab: View {
     }
 
     /// Served by the adoption counter worker (worker/index.js); the same URL goes in App Store Connect.
-    static let privacyPolicy = URL(string: "https://fether-teams.zadelobo.workers.dev/privacy")!
+    static let privacyPolicy = URL(string: "https://fether.zadelobo.com/privacy")!
 
     private var appVersion: String {
         let info = Bundle.main.infoDictionary
