@@ -104,7 +104,7 @@ struct ContentView: View {
     }
 }
 
-/// DEBUG-only launch arguments for screenshots: `-onboarding` (replay first launch), `-coach` (gesture tutorial), `-previewTour <drive|log|settings|turn>`, `-forceLandscape`, `-previewTab <drive|log|settings>`, `-previewGlow <offline|connecting|disabled|pending|enabled>`.
+/// DEBUG-only launch arguments for screenshots: `-onboarding` (replay first launch), `-coach` (gesture tutorial), `-previewTour <drive|log|settings|turn>`, `-forceLandscape`, `-previewTab <drive|log|settings>`, `-previewGlow <offline|connecting|disabled|pending|enabled>`, `-noGamepad` (ignore connected controllers; the Simulator always reports one).
 enum DebugPreview {
     #if DEBUG
     static let onboarding = ProcessInfo.processInfo.arguments.contains("-onboarding")
@@ -115,6 +115,7 @@ enum DebugPreview {
         return TourStep.allCases.first { "\($0)" == args[i + 1] }
     }()
     static let forceLandscape = ProcessInfo.processInfo.arguments.contains("-forceLandscape")
+    static let noGamepad = ProcessInfo.processInfo.arguments.contains("-noGamepad")
     static let tab: PanelTab? = {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-previewTab"), i + 1 < args.count else { return nil }
@@ -137,6 +138,7 @@ enum DebugPreview {
     static let coach = false
     static let tour: TourStep? = nil
     static let forceLandscape = false
+    static let noGamepad = false
     static let tab: PanelTab? = nil
     static let glow: Glow? = nil
     #endif

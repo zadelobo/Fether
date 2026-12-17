@@ -46,11 +46,11 @@ final class GamepadManager {
 
     /// Re-reads the controller list and re-binds input handlers.
     func refresh() {
-        let all = GCController.controllers()
+        let all = DebugPreview.noGamepad ? [] : GCController.controllers()
         controllers = all.map(Self.info)
 
         // Prefer iOS's current controller; fall back to the newest supported one.
-        let chosen = [GCController.current].compactMap { $0 }.filter { $0.extendedGamepad != nil }.first
+        let chosen = [DebugPreview.noGamepad ? nil : GCController.current].compactMap { $0 }.filter { $0.extendedGamepad != nil }.first
             ?? all.last { $0.extendedGamepad != nil }
 
         if chosen !== current {
