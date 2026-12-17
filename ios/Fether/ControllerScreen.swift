@@ -61,12 +61,14 @@ struct StatusCluster: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             // On its own line so it never takes width from the headline. The negative
-            // padding lines the drawn circle up with the status mark below.
+            // padding lines the drawn circle up with the status mark below, and trims the
+            // touch frame's empty space so the stack reads as one even column.
             TroubleshootingButton()
                 .padding(.leading, -12)
-            VStack(alignment: .leading, spacing: 6) {
+                .padding(.bottom, -10)
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     StationMark(state: model.glow.mark, size: 13, color: model.glow.color)
                     Text(headline)
@@ -89,6 +91,9 @@ struct StatusCluster: View {
             // Room for the box it wears while the name is hidden.
             NetworkLine().padding(.top, 4)
         }
+        // The Wi-Fi line's box draws 6 pt below its text; lift the column so the box's
+        // bottom edge sits on the stick pads' bottom edge, like the mode label opposite.
+        .padding(.bottom, 6)
     }
 
     private var ping: String {
@@ -305,44 +310,116 @@ struct BatteryReadout: View {
     }
 }
 
-/// Bottom-right: what Enable will start, which controller drives, and how to enable.
+/// Bottom-right: the mode button, and the mark above it (a controller
+/// icon instead while a physical controller drives).
 struct ModeCluster: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// A finger is down on the mode button. The mark above it shows the hold's progress,
+    /// since the finger covers the button itself.
+    @State private var holding = false
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 6) {
-            if let caption {
-                Text(caption)
-                    .font(.fetherCaption)
-                    .foregroundStyle(model.enableProgress != nil ? Theme.green : Theme.porcelainDim)
-                    .multilineTextAlignment(.trailing)
+        MatchWidthStack(spacing: 14) {
+            ZStack {
+                // Dims at once; only the fill below takes the full second.
+                mark.opacity(holding ? 0.18 : 1)
+                    .animation(.easeOut(duration: 0.12), value: holding)
+                // The same mark in full ink, wiped in from the bottom over the hold.
+                mark
+                    .mask {
+                        Rectangle().scaleEffect(x: 1, y: holding ? 1 : 0, anchor: .bottom)
+                    }
             }
-            HStack(alignment: .lastTextBaseline, spacing: 10) {
-                if let pad = model.gamepads.active {
-                    Image(systemName: "gamecontroller.fill")
-                        .font(.system(.subheadline, weight: .semibold))
-                        .foregroundStyle(Theme.porcelain)
-                        .accessibilityLabel("Driving with \(pad.name)")
-                }
-                // The mark centers on the mode wording alone, not on the controller icon beside it.
-                VStack(spacing: 6) {
-                    FetherMark().frame(width: 32, height: 32)
-                    Text(model.mode.title.uppercased())
-                        .font(.fetherTitle)
-                        .tracking(1.5)
-                        .foregroundStyle(Theme.porcelain)
-                        .accessibilityLabel("Mode \(model.mode.title)")
-                }
-            }
+            // Grows as it fills, so the hold reads even from the corner of the eye.
+            .scaleEffect(holding ? 1.12 : 1)
+            .animation(holding ? .linear(duration: ModeButton.holdTime)
+                               : (reduceMotion ? nil : .easeOut(duration: 0.15)), value: holding)
+            ModeButton(holding: $holding)
         }
-        .lineLimit(2)
-        .animation(.easeInOut(duration: 0.2), value: caption)
     }
 
-    private var caption: String? {
-        if model.enableProgress != nil { return "Keep swiping up" }
-        if model.glow == .disabled, !model.enabledThisSession { return "Three fingers, swipe up to enable" }
-        return nil
+    @ViewBuilder private var mark: some View {
+        if let pad = model.gamepads.active {
+            Image(systemName: "gamecontroller.fill")
+                .resizable()
+                .scaledToFit()
+                .foregroundStyle(Theme.porcelain)
+                .accessibilityLabel("Driving with \(pad.name)")
+        } else {
+            FetherMark()
+        }
+    }
+}
+
+/// Stacks two views bottom-aligned at the second view's width. The first sits in a slot that is
+/// that wide and about as tall as the controller icon is at that width, centered over the second.
+/// The square logo fits the slot's height, so it comes out smaller than the button is wide.
+private struct MatchWidthStack: Layout {
+    var spacing: CGFloat
+    /// Slot height as a fraction of its width: the controller icon's proportions.
+    static let slotAspect: CGFloat = 0.62
+
+    private func slot(_ button: CGSize, _ proposal: ProposedViewSize) -> CGFloat {
+        let h = button.width * Self.slotAspect
+        guard let avail = proposal.height else { return h }
+        return max(0, min(h, avail - button.height - spacing))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let button = subviews[1].sizeThatFits(.unspecified)
+        return CGSize(width: button.width, height: button.height + spacing + slot(button, proposal))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let button = subviews[1].sizeThatFits(.unspecified)
+        let h = slot(button, proposal)
+        subviews[0].place(at: CGPoint(x: bounds.midX, y: bounds.maxY - button.height - spacing - h / 2),
+                          anchor: .center, proposal: ProposedViewSize(width: button.width, height: h))
+        subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.maxY - button.height), anchor: .topLeading,
+                          proposal: ProposedViewSize(button))
+    }
+}
+
+/// The mode word in a thin rounded outline, clear inside. Hold for a second to switch
+/// between Teleop and Auto; the mark above it fills in as the hold progresses.
+struct ModeButton: View {
+    @Environment(AppModel.self) private var model
+    @Binding var holding: Bool
+
+    static let holdTime = 1.0
+
+    var body: some View {
+        let next = model.mode == .teleop ? DriveMode.auto : DriveMode.teleop
+        // Both words are laid out hidden, so the button is always as wide as the longer one.
+        ZStack {
+            ForEach(DriveMode.allCases, id: \.self) { m in
+                word(m).opacity(m == model.mode ? 1 : 0)
+            }
+        }
+        .frame(height: 36)
+        .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.outline, lineWidth: 1))
+        .contentShape(Rectangle().inset(by: -4))
+        .onLongPressGesture(minimumDuration: Self.holdTime, maximumDistance: 40) {
+            model.mode = next
+            if model.hapticsOn { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+        } onPressingChanged: { down in
+            holding = down
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Mode \(model.mode.title)")
+        .accessibilityHint("Hold to switch to \(next.title)")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { model.mode = next }
+    }
+
+    private func word(_ m: DriveMode) -> some View {
+        Text(m.title.uppercased())
+            .font(.fetherTitle)
+            .fetherChromeType()
+            .foregroundStyle(Theme.porcelain)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
     }
 }
 

@@ -19,13 +19,6 @@ struct ContentView: View {
                     OnboardingView(landscape: landscape)
                         .dynamicTypeSize(...Self.panelMaxType)
                         .transition(.opacity)
-                } else if DebugPreview.forceLandscape {
-                    // Screenshot aid for simulators that can't rotate: draw the controller sideways.
-                    ControllerScreen()
-                        .dynamicTypeSize(...Self.controllerMaxType)
-                        .frame(width: geo.size.height, height: geo.size.width)
-                        .rotationEffect(.degrees(90))
-                        .frame(width: geo.size.width, height: geo.size.height)
                 } else if landscape {
                     // Fixed layout around the sticks: text grows with the user's size, up to a ceiling.
                     ControllerScreen()
@@ -53,6 +46,13 @@ struct ContentView: View {
             // Each screen pins its size, so the one fading out keeps its old shape instead of reflowing.
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: landscape)
             .background { RotationAnimationSuppressor().frame(width: 0, height: 0) }
+            // Screenshot aid for simulators that can't rotate: turn the interface itself, so the
+            // controller gets real landscape safe areas and corners.
+            .task {
+                guard DebugPreview.forceLandscape else { return }
+                let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+                scene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+            }
             // Touch drives only from the controller, never from behind onboarding.
             .onChange(of: landscape && model.onboarded, initial: true) { _, l in model.touchVisible = l }
             // Turning sideways at any point in the tour ends it on the controller.
