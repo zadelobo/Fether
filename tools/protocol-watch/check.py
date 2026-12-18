@@ -168,11 +168,22 @@ def systemcore_changelog_since(verified_tag: str) -> list[str]:
 
 # ---------------------------------------------------------------- toolchain
 
+SWIFT_URL = "https://download.swift.org/swift-6.0.3-release/ubuntu2404/swift-6.0.3-RELEASE/swift-6.0.3-RELEASE-ubuntu24.04.tar.gz"
+
+
 def swift_bin() -> str:
-    for c in [os.environ.get("SWIFT_BIN"), shutil.which("swift"), "/opt/swift/usr/bin/swift"]:
+    for c in [os.environ.get("SWIFT_BIN"), shutil.which("swift"), "/opt/swift/usr/bin/swift",
+              str(WORK / "swift" / "usr" / "bin" / "swift")]:
         if c and Path(c).exists():
             return c
-    raise RuntimeError("swift not found (set SWIFT_BIN or install to /opt/swift)")
+    # Not installed (no environment setup script): fetch the toolchain into the work folder.
+    log("installing Swift 6.0.3")
+    dest = WORK / "swift"
+    dest.mkdir(parents=True, exist_ok=True)
+    p = run(["bash", "-c", f"curl -fsSL '{SWIFT_URL}' | tar xz -C '{dest}' --strip-components=1"], timeout=1800)
+    if p.returncode != 0:
+        raise RuntimeError(f"Swift install failed: {p.stderr.strip()[-500:]}")
+    return str(dest / "usr" / "bin" / "swift")
 
 
 def build_cli() -> Path:
