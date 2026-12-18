@@ -161,10 +161,25 @@ def test(args) -> int:
     run = os.environ.get("GITHUB_RUN_ID", "local")
     branch = f"protocol-watch/test-{run}"
     note = "> **Test, safe to close.** Opened by the protocol watch workflow to confirm it can open PRs and issues. It closes them right away."
-    ensure_label()
-    steps = []
-    try:
-        sh = lambda *c: subprocess.run(c, check=True, capture_output=True, text=True)
+    steps, ok = [], True
+
+    def step(name, fn):
+        nonlocal ok
+        try:
+            out = fn()
+            steps.append(f"ok: {name}" + (f" ({out})" if out else ""))
+            return out
+        except Exception as e:
+            ok = False
+            msg = f"{name} failed: {e}".replace("\n", " ")
+            steps.append("FAILED: " + msg)
+            print(f"::error::{msg}")
+            return None
+
+    sh = lambda *c: subprocess.run(c, check=True, capture_output=True, text=True)
+    step("label", ensure_label)
+
+    def push():
         sh("git", "checkout", "-q", "-b", branch)
         with open("tools/protocol-watch/TEST.md", "a") as f:
             f.write(f"Protocol watch test, run {run}. Safe to delete.\n")
@@ -172,25 +187,28 @@ def test(args) -> int:
         sh("git", "-c", "user.name=github-actions[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
            "commit", "-q", "-m", "Protocol watch test: one line in TEST.md")
         sh("git", "push", "-q", "origin", branch)
-        steps.append(f"pushed {branch}")
-        pr = gh("POST", "/pulls", {"title": "Protocol watch: test PR, safe to close", "head": branch,
-                                   "base": os.environ.get("BASE_BRANCH", "main"), "draft": True,
-                                   "body": f"{note}\n\n{status.get('report_md', '')}\n\n[Workflow run]({RUN_URL})"})
-        gh("POST", f"/issues/{pr['number']}/labels", {"labels": [LABEL]})
-        steps.append(f"opened draft PR #{pr['number']} {pr['html_url']}")
-        issue = gh("POST", "/issues", {"title": "Protocol watch: test, safe to close", "labels": [LABEL],
-                                       "body": f"{note}\n\n{status.get('report_md', '')}\n\n[Workflow run]({RUN_URL})"})
-        steps.append(f"opened issue #{issue['number']} {issue['html_url']}")
-        gh("PATCH", f"/pulls/{pr['number']}", {"state": "closed"})
-        steps.append(f"closed PR #{pr['number']}")
-        gh("PATCH", f"/issues/{issue['number']}", {"state": "closed", "state_reason": "not_planned"})
-        steps.append(f"closed issue #{issue['number']}")
-        gh("DELETE", f"/git/refs/heads/{branch}")
-        steps.append(f"deleted {branch}")
-        ok = True
-    except Exception as e:
-        steps.append(f"FAILED: {e}")
-        ok = False
+        return branch
+    pushed = step("push test branch", push)
+    body = f"{note}\n\n{status.get('report_md', '')}\n\n[Workflow run]({RUN_URL})"
+    pr = step("open draft PR", lambda: gh("POST", "/pulls", {"title": "Protocol watch: test PR, safe to close", "head": branch,
+              "base": os.environ.get("BASE_BRANCH", "main"), "draft": True, "body": body})) if pushed else None
+    issue = step("open issue", lambda: gh("POST", "/issues", {"title": "Protocol watch: test, safe to close", "labels": [LABEL], "body": body}))
+    if pr:
+        steps.append(f"PR #{pr['number']} {pr['html_url']}")
+        step("label PR", lambda: gh("POST", f"/issues/{pr['number']}/labels", {"labels": [LABEL]}) and None)
+        step("close PR", lambda: gh("PATCH", f"/pulls/{pr['number']}", {"state": "closed"}) and None)
+    if issue:
+        steps.append(f"issue #{issue['number']} {issue['html_url']}")
+        step("close issue", lambda: gh("PATCH", f"/issues/{issue['number']}", {"state": "closed", "state_reason": "not_planned"}) and None)
+    if pushed:
+        step("delete test branch", lambda: gh("DELETE", f"/git/refs/heads/{branch}"))
+    for old in ("protocol-watch/test-20261218", "protocol-watch/test-50408381723"):
+        try:
+            gh("DELETE", f"/git/refs/heads/{old}")
+            steps.append(f"ok: deleted leftover {old}")
+        except Exception:
+            pass
+    print("::notice::" + " | ".join(steps))
     summary("### Protocol watch test\n\n" + "\n".join(f"- {s}" for s in steps))
     return 0 if ok else 1
 

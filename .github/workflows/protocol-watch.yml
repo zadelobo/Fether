@@ -62,7 +62,7 @@ jobs:
           fi
 
       - name: Check main
-        run: python3 tools/protocol-watch/check.py --daily $STATE --out "$RUNNER_TEMP/status.json"
+        run: python3 tools/protocol-watch/check.py --daily $STATE --out "$RUNNER_TEMP/status.json" || { echo "::error::check.py failed"; exit 1; }
 
       - name: Test PR and issue
         if: env.TEST_MODE == 'true'
