@@ -375,6 +375,36 @@ def conformance(d: Path, cli: Path) -> dict:
 
 # ---------------------------------------------------------------- main
 
+def release_links(latest: dict, verified: dict, mrclib_tested: str | None) -> dict:
+    ds = latest.get("ds") or verified.get("ds", "")
+    sc = latest.get("systemcore_beta") or verified.get("systemcore_beta", "")
+    lib = mrclib_tested or latest.get("mrclib") or verified.get("mrclib", "")
+    return {
+        "ds": {"version": ds, "url": f"{DS_REPO}/releases/tag/{ds}"},
+        "systemcore": {"version": sc, "url": f"{SC_REPO}/releases/tag/{sc}"},
+        "mrclib": {"version": lib, "url": f"{MAVEN}/{lib}/"},
+        "ds_verified": {"version": verified.get("ds", ""), "url": f"{DS_REPO}/releases/tag/{verified.get('ds', '')}"},
+        "systemcore_verified": {"version": verified.get("systemcore_beta", ""),
+                                "url": f"{SC_REPO}/releases/tag/{verified.get('systemcore_beta', '')}"},
+    }
+
+
+def reference(latest: dict, verified: dict, mrclib_tested: str | None) -> tuple[dict, str]:
+    """Links to the releases under test, and the same as a Markdown block for PR and issue bodies."""
+    L = release_links(latest, verified, mrclib_tested)
+    md = "\n".join([
+        "### Tested with",
+        "",
+        "| | Tested | Last verified |",
+        "| --- | --- | --- |",
+        f"| Driver Station | [{L['ds']['version']}]({L['ds']['url']}) | [{L['ds_verified']['version']}]({L['ds_verified']['url']}) |",
+        f"| Systemcore image | [{L['systemcore']['version']}]({L['systemcore']['url']}) | "
+        f"[{L['systemcore_verified']['version']}]({L['systemcore_verified']['url']}) |",
+        f"| mrclib (simulated daemon) | [{L['mrclib']['version']}]({L['mrclib']['url']}) | {verified.get('mrclib', '')} |",
+    ])
+    return L, md
+
+
 def from_widget(w: dict) -> dict:
     """The Fether protocol widget's data.json as a state: its short version names
     back to tags, its history letters back to statuses."""
@@ -390,7 +420,7 @@ def from_widget(w: dict) -> dict:
             return v
     def ds(v: str) -> str:
         return v if not v or v.startswith("v") else "v" + v
-    names = {"g": "green", "o": "orange", "r": "red"}
+    names = {"g": "green", "y": "yellow", "o": "orange", "r": "red"}
     verified = {"ds": ds(w.get("dsVerified", "")), "systemcore_beta": sc(w.get("systemcoreVerified", "")),
                 "mrclib": lib(w.get("mrclibVerified", ""))}
     latest = {"ds": ds(w.get("ds", "")), "systemcore_beta": sc(w.get("systemcore", "")), "mrclib": lib(w.get("mrclib", ""))}
@@ -562,6 +592,7 @@ def main() -> int:
                                                "supports_opmodes", "daemon_notes", "hard") if k in result}
         if result else None,
     }
+    out["links"], out["report_md"] = reference(latest, verified, result.get("mrclib") if result else None)
     history.append({"at": out["checked_at"], "status": status, "accepted": bool(args.accept)})
     out["history"] = history[-30:]
     args.out.write_text(json.dumps(out, indent=2) + "\n")
