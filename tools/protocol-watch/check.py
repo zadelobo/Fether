@@ -15,7 +15,9 @@ Writes a status JSON (see README.md) with a verdict:
     python3 check.py [--state STATE.json] [--out status.json] [--force]
                      [--mrclib VERSION] [--record-trace]
 
---state is the last verified state (versions); without it baseline.json is used.
+--state is the previous status JSON (its verified versions and history);
+without it baseline.json is used. --accept, after a human review, moves the
+verified versions to that state's latest ones before checking.
 --force runs the conformance test even when nothing is new.
 --record-trace writes expected_trace.json from the run (use with the baseline
 mrclib only).
@@ -361,6 +363,33 @@ def conformance(d: Path, cli: Path) -> dict:
 
 # ---------------------------------------------------------------- main
 
+def from_widget(w: dict) -> dict:
+    """The Fether protocol widget's data.json as a state: its short version names
+    back to tags, its history letters back to statuses."""
+    def sc(v: str) -> str:
+        m = re.fullmatch(r"(.+) \((\d+)\)", v.strip())
+        return f"limelightosr-{m.group(1)}-{m.group(2)}" if m else v
+    def lib(v: str) -> str:
+        if not v:
+            return v
+        try:
+            return next((x for x in reversed(mrclib_versions()) if x == v or x.startswith(v + "-g")), v)
+        except Exception:
+            return v
+    def ds(v: str) -> str:
+        return v if not v or v.startswith("v") else "v" + v
+    names = {"g": "green", "o": "orange", "r": "red"}
+    verified = {"ds": ds(w.get("dsVerified", "")), "systemcore_beta": sc(w.get("systemcoreVerified", "")),
+                "mrclib": lib(w.get("mrclibVerified", ""))}
+    latest = {"ds": ds(w.get("ds", "")), "systemcore_beta": sc(w.get("systemcore", "")), "mrclib": lib(w.get("mrclib", ""))}
+    try:  # the widget does not track alpha hardware: take its newest as verified
+        verified["systemcore_alpha"] = latest_systemcore(ls_tags(SC_REPO), "alpha")
+    except Exception:
+        pass
+    hist = [{"at": "", "status": names.get(h, h)} for h in (w.get("history") or [])]
+    return {"verified": {k: v for k, v in verified.items() if v}, "latest": {k: v for k, v in latest.items() if v},
+            "history": hist}
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--state", type=Path)
@@ -368,11 +397,19 @@ def main() -> int:
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--mrclib")
     ap.add_argument("--record-trace", action="store_true")
+    ap.add_argument("--accept", action="store_true",
+                    help="after review: treat the latest versions as verified, then check")
     args = ap.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
 
     baseline = json.loads((HERE / "baseline.json").read_text())
-    verified = json.loads(args.state.read_text())["verified"] if args.state else baseline["verified"]
+    state = json.loads(args.state.read_text()) if args.state else {}
+    if "dsVerified" in state:
+        state = from_widget(state)
+    verified = dict(state.get("verified") or baseline["verified"])
+    history = list(state.get("history") or [])
+    if args.accept and state.get("latest"):
+        verified.update({k: v for k, v in state["latest"].items() if k in verified})
     expected = json.loads((HERE / "expected_trace.json").read_text()) if (HERE / "expected_trace.json").exists() else None
 
     findings: list[dict] = []
@@ -494,6 +531,8 @@ def main() -> int:
                                                "supports_opmodes", "daemon_notes", "hard") if k in result}
         if result else None,
     }
+    history.append({"at": out["checked_at"], "status": status, "accepted": bool(args.accept)})
+    out["history"] = history[-30:]
     args.out.write_text(json.dumps(out, indent=2) + "\n")
     print(json.dumps({"status": status, "headline": headline, "findings": len(findings)}))
     return 0

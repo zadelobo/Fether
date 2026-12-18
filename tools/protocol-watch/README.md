@@ -42,6 +42,8 @@ python3 tools/protocol-watch/check.py --state last.json --out status.json
 
 `SWIFT_BIN` points at a `swift` binary if it is not on `PATH` or in `/opt/swift`; `PROTOCOL_WATCH_WORK` sets the scratch directory (default `/tmp/protocol-watch`). The output is `status.json`: `status`, `headline`, `latest`, `verified` (advanced when green), `new`, `findings` (`info`, `orange`, `red`) and the conformance summary.
 
+The Fether protocol widget (an iPhone Home Screen widget in the Claude app, source in `widget/`) reads its own `data.json`; pass that file as `--state` and the checker takes its verified versions and history from it.
+
 To re-record the expectation after a confirmed hardware test on a new version:
 
 ```bash
