@@ -27,6 +27,9 @@ Orange and red persist across runs until the verified versions are moved forward
 
 ## Daily run and fixes
 
+The workflow `.github/workflows/protocol-watch.yml` runs every morning on GitHub Actions (or by hand from the Actions tab; tick **test** to open and close a test PR and issue). It checks `main` with `check.py --daily`; when the result is orange or red, Claude Code tries a fix as [FIXING.md](FIXING.md) allows and opens a draft PR (needs an `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` repository secret), otherwise the workflow opens or updates one `protocol-watch` issue. An open fix PR that passes the check makes the status yellow. The final status is pushed to the branch `protocol-watch-status`, which the iPhone widget's daily task reads.
+
+
 The scheduled task runs `check.py --daily --state <widget data.json>` on a checkout of `main`, so the status follows the Fether code in the repository as well as upstream releases. When the result is orange or red it may open one draft PR for the kinds of problem listed in [FIXING.md](FIXING.md), and reports everything else on the widget.
 
 ## Limits

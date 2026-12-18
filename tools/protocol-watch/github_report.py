@@ -167,7 +167,7 @@ def test(args) -> int:
         nonlocal ok
         try:
             out = fn()
-            steps.append(f"ok: {name}" + (f" ({out})" if out else ""))
+            steps.append(f"ok: {name}" + (f" ({out})" if isinstance(out, str) else ""))
             return out
         except Exception as e:
             ok = False
@@ -202,12 +202,6 @@ def test(args) -> int:
         step("close issue", lambda: gh("PATCH", f"/issues/{issue['number']}", {"state": "closed", "state_reason": "not_planned"}) and None)
     if pushed:
         step("delete test branch", lambda: gh("DELETE", f"/git/refs/heads/{branch}"))
-    for old in ("protocol-watch/test-20261218", "protocol-watch/test-50408381723"):
-        try:
-            gh("DELETE", f"/git/refs/heads/{old}")
-            steps.append(f"ok: deleted leftover {old}")
-        except Exception:
-            pass
     print("::notice::" + " | ".join(steps))
     summary("### Protocol watch test\n\n" + "\n".join(f"- {s}" for s in steps))
     return 0 if ok else 1

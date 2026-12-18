@@ -12,9 +12,6 @@
 name: Protocol watch
 
 on:
-  push: # TEMPORARY: test mode on pushes to the feature branch, removed after the test
-    branches: [claude/jolly-shannon-v553ry]
-    paths: [.github/workflows/protocol-watch.yml]
   schedule:
     - cron: "37 11 * * *" # 5:37 Chicago in winter, before the widget's 5:52 run
   workflow_dispatch:
@@ -42,11 +39,11 @@ jobs:
       PROTOCOL_WATCH_WORK: ${{ github.workspace }}/../pw-work
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       HAS_CLAUDE: ${{ secrets.ANTHROPIC_API_KEY != '' || secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
-      TEST_MODE: ${{ inputs.test == true || github.event_name == 'push' }}
+      TEST_MODE: ${{ inputs.test == true }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'push' && github.sha || 'main' }}
+          ref: main
           fetch-depth: 0
 
       - name: Swift toolchain cache
