@@ -242,7 +242,7 @@ cd ios/Packages/FetherCore && swift build && swift test
 
 ## Known issues
 
-- The protocol comes from an alpha Driver Station and a beta Systemcore image; a later release may change it. If the robot stops responding after an update, capture the official Driver Station again and compare with [Driver Station protocol](#driver-station-protocol) (the fixtures and tests make a diff easy)
+- The protocol comes from an alpha Driver Station and a beta Systemcore image; a later release may change it. If the robot stops responding after an update, capture the official Driver Station again and compare with [Driver Station protocol](#driver-station-protocol) (the fixtures and tests make a diff easy). [`tools/protocol-watch`](tools/protocol-watch/README.md) checks each new Driver Station, Systemcore image and mrclib release without a robot, by driving mrclib's simulated daemon with `fether-cli`. As of 2026-12-18 the Systemcore 2027.1 daemon still decodes every Fether input, enable, mode, descriptor and console message as before, but logs Fether's TCP hello (`0xfe`) as an unknown tag, and the image expects a 2027.1 Driver Station that is not yet public
 - Inferred fields: control bytes 2, 4 (`0x40`) and 15, status byte 4 bits other than `0x20`, the battery tag, the `0x1b` liveness message, and the warning/error flag. They are sent as the official Driver Station sends them
 
 ## License

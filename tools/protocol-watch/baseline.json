@@ -1,0 +1,9 @@
+{
+  "note": "Versions Fether's Driver Station protocol was decoded and verified against on 2026-12-10 (README: Driver Station protocol). mrclib is the build published closest after DS alpha-8 (2026-09-17); the Systemcore beta15 image carried an mrccomm from that period. That pairing is inferred.",
+  "verified": {
+    "ds": "v2027.0.0-alpha-8",
+    "systemcore_beta": "limelightosr-2027.0.0-beta15-220",
+    "systemcore_alpha": "limelightosr-2027.0.0-alpha15-390",
+    "mrclib": "2027.1.0-alpha-1-119-gc10fca9"
+  }
+}
