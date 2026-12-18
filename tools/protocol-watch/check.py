@@ -1,0 +1,503 @@
+#!/usr/bin/env python3
+"""Fether protocol watch.
+
+Checks for new releases of the FIRST Driver Station, the Systemcore image and
+mrclib (the library that carries the Systemcore's Driver Station server), then
+drives mrclib's simulated daemon with fether-cli and compares what it decodes
+with the trace recorded against the version Fether was verified on.
+
+Writes a status JSON (see README.md) with a verdict:
+  green   no new release, or a new release that decodes Fether exactly as before
+  orange  a new release with signs that may matter (changelog, new daemon
+          messages, API bump, version mismatch) or a check that could not run
+  red     the new daemon decodes Fether differently or not at all
+
+    python3 check.py [--state STATE.json] [--out status.json] [--force]
+                     [--mrclib VERSION] [--record-trace]
+
+--state is the last verified state (versions); without it baseline.json is used.
+--force runs the conformance test even when nothing is new.
+--record-trace writes expected_trace.json from the run (use with the baseline
+mrclib only).
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+PKG = REPO / "ios" / "Packages" / "FetherCore"
+WORK = Path(os.environ.get("PROTOCOL_WATCH_WORK", "/tmp/protocol-watch"))
+MAVEN = "https://frcmaven.wpi.edu/artifactory/development-2027/org/wpilib/mrclib/mrclib-cpp"
+DS_REPO = "https://github.com/wpilibsuite/FirstDriverStation-Public"
+SC_REPO = "https://github.com/LimelightVision/systemcore-os-public"
+WPILIB_REPO = "https://github.com/wpilibsuite/allwpilib"
+TRIXIE = "debian:trixie"
+# Lines in the Systemcore changelog that may touch the DS link.
+KEYWORDS = re.compile(
+    r"\bDS\b|driver ?station|mrccomm|netcomm|joystick|gamepad|op ?mode|control data|"
+    r"e-?stop|\b1110\b|\b1740\b|robot console",
+    re.I,
+)
+# Daemon log lines worth comparing between versions (decode complaints, drops).
+DAEMON_NOTES = re.compile(r"unknown|invalid|colliding|crc|drop|mismatch|error|fail|timeout", re.I)
+DAEMON_IGNORE = re.compile(r"^NT: |^RT Failures")
+
+
+def log(msg: str) -> None:
+    print(f"[watch] {msg}", file=sys.stderr, flush=True)
+
+
+def run(cmd, **kw) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, text=True, capture_output=True, **kw)
+
+
+def fetch(url: str, dest: Path | None = None, timeout: int = 300) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "fether-protocol-watch"})
+    last = None
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                data = r.read()
+            if dest:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+            return data
+        except Exception as e:  # network hiccups through the proxy
+            last = e
+            time.sleep(5 * (attempt + 1))
+    raise RuntimeError(f"fetch failed: {url}: {last}")
+
+
+# ---------------------------------------------------------------- versions
+
+def ls_tags(repo: str) -> list[str]:
+    last = ""
+    for attempt in range(4):
+        p = run(["git", "ls-remote", "--tags", repo], timeout=120)
+        if p.returncode == 0:
+            return sorted({l.split("refs/tags/")[1].removesuffix("^{}") for l in p.stdout.splitlines() if "refs/tags/" in l})
+        last = p.stderr.strip()
+        time.sleep(10 * (attempt + 1))
+    raise RuntimeError(f"git ls-remote {repo}: {last}")
+
+
+def semver_key(v: str):
+    m = re.match(r"v?(\d+)\.(\d+)(?:\.(\d+))?(?:-(alpha|beta|rc)-?(\d+))?", v)
+    if not m:
+        return (0,)
+    y, ma, mi, pre, n = m.groups()
+    rank = {"alpha": 0, "beta": 1, "rc": 2, None: 3}[pre]
+    return (int(y), int(ma), int(mi or 0), rank, int(n or 0))
+
+
+def latest_ds(tags: list[str]) -> str:
+    cands = [t for t in tags if re.match(r"v\d{4}\.", t)]
+    return max(cands, key=semver_key)
+
+
+def latest_systemcore(tags: list[str], track: str) -> str:
+    """Highest build number on a hardware track. Beta/official hardware tags
+    contain 'beta' (limelightosr-2027.0.0-beta15-220, -2027.1.0-beta-release-271);
+    alpha hardware tags contain 'alpha'."""
+    best, best_n = "", -1
+    for t in tags:
+        if not t.startswith("limelightosr-20") or track not in t:
+            continue
+        m = re.search(r"-(\d+)$", t)
+        if m and int(m.group(1)) > best_n:
+            best, best_n = t, int(m.group(1))
+    return best
+
+
+def year_major(v: str) -> str:
+    m = re.search(r"(\d{4})\.(\d+)", v)
+    return f"{m.group(1)}.{m.group(2)}" if m else "?"
+
+
+def mrclib_versions() -> list[str]:
+    xml = fetch(f"{MAVEN}/maven-metadata.xml", timeout=60).decode()
+    return re.findall(r"<version>([^<]+)</version>", xml)
+
+
+def latest_mrclib_release(versions: list[str]) -> str:
+    rel = [v for v in versions if re.fullmatch(r"\d+\.\d+\.\d+", v)]
+    return max(rel, key=lambda v: tuple(int(x) for x in v.split("."))) if rel else versions[-1]
+
+
+def systemcore_changelog_since(verified_tag: str) -> list[str]:
+    """Changelog lines from the Systemcore README above the section that links
+    the verified release."""
+    d = WORK / "systemcore-os-public"
+    if d.exists():
+        shutil.rmtree(d)
+    p = run(["git", "clone", "-q", "--depth", "1", SC_REPO, str(d)], timeout=600,
+            env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"})
+    if p.returncode != 0:
+        raise RuntimeError(f"clone systemcore-os-public: {p.stderr.strip()}")
+    text = (d / "README.md").read_text(errors="replace")
+    lines, heading = [], ""
+    for line in text.splitlines():
+        if line.startswith("## "):
+            if verified_tag in line:
+                break
+            heading = re.sub(r"\]\([^)]*\)", "]", line[3:]).strip()
+            continue
+        if line.startswith("#"):
+            continue
+        if KEYWORDS.search(line) and line.strip():
+            lines.append(f"{heading}: {line.strip().lstrip('*- ').strip()}")
+    return lines
+
+
+# ---------------------------------------------------------------- toolchain
+
+def swift_bin() -> str:
+    for c in [os.environ.get("SWIFT_BIN"), shutil.which("swift"), "/opt/swift/usr/bin/swift"]:
+        if c and Path(c).exists():
+            return c
+    raise RuntimeError("swift not found (set SWIFT_BIN or install to /opt/swift)")
+
+
+def build_cli() -> Path:
+    log("building fether-cli")
+    p = run([swift_bin(), "build", "-c", "release", "--product", "fether-cli"], cwd=PKG, timeout=1200)
+    if p.returncode != 0:
+        raise RuntimeError("fether-cli build failed:\n" + p.stdout[-3000:] + p.stderr[-3000:])
+    return PKG / ".build" / "release" / "fether-cli"
+
+
+def ensure_docker() -> None:
+    if run(["docker", "info"], timeout=60).returncode != 0:
+        log("starting dockerd")
+        subprocess.Popen(["dockerd"], stdout=open(WORK / "dockerd.log", "w"), stderr=subprocess.STDOUT,
+                         start_new_session=True)
+        for _ in range(60):
+            time.sleep(1)
+            if run(["docker", "info"], timeout=30).returncode == 0:
+                break
+        else:
+            raise RuntimeError("dockerd did not start")
+    if run(["docker", "image", "inspect", TRIXIE], timeout=60).returncode != 0:
+        p = run(["docker", "pull", "-q", TRIXIE], timeout=600)
+        if p.returncode != 0:
+            raise RuntimeError(f"docker pull {TRIXIE}: {p.stderr.strip()}")
+
+
+def get_mrclib(version: str) -> Path:
+    d = WORK / "mrclib" / version
+    if (d / "probe_robot").exists():
+        return d
+    for c in ["headers", "linuxx86-64"]:
+        z = d / f"{c}.zip"
+        fetch(f"{MAVEN}/{version}/mrclib-cpp-{version}-{c}.zip", z)
+        with zipfile.ZipFile(z) as zf:
+            zf.extractall(d / c)
+    lib = next((d / "linuxx86-64").rglob("libMrcLib.so"))
+    # mrclib needs glibc 2.41; link here, run in Debian trixie.
+    p = run(["g++", "-std=c++20", "-O2", "-o", str(d / "probe_robot"), str(HERE / "probe_robot.cpp"),
+             f"-I{d / 'headers'}", f"-L{lib.parent}", "-lMrcLib", "-Wl,--allow-shlib-undefined", "-lpthread"],
+            timeout=300)
+    if p.returncode != 0:
+        raise RuntimeError(f"probe_robot build against mrclib {version} failed:\n{p.stderr[-3000:]}")
+    (d / "libdir").write_text(str(lib.parent.relative_to(d)))
+    return d
+
+
+def header_digest(d: Path) -> dict[str, str]:
+    out = {}
+    for name in ["DsComms.h", "DsComms.hpp", "DsCommsControl.h", "Console.h"]:
+        f = next((d / "headers").rglob(name), None)
+        if f:
+            body = re.sub(r"//[^\n]*|/\*.*?\*/|#ifdef __cplusplus|#endif[^\n]*|\s+", "", f.read_text(), flags=re.S)
+            out[name] = hashlib.sha256(body.encode()).hexdigest()[:16]
+    return out
+
+
+def api_version(d: Path) -> int | None:
+    f = next((d / "headers").rglob("ApiVersion.h"), None)
+    m = f and re.search(r"#define MRC_API_VERSION (\d+)", f.read_text())
+    return int(m.group(1)) if m else None
+
+
+# ---------------------------------------------------------------- conformance
+
+def ports_free() -> bool:
+    for port in (1110, 1740, 6810):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM if port == 1110 else socket.SOCK_STREAM)
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+        finally:
+            s.close()
+    return True
+
+
+def scenario(d: Path, cli: Path, name: str, cli_args: list[str], robot_seconds: float) -> dict:
+    for _ in range(20):
+        if ports_free():
+            break
+        time.sleep(1)
+    libdir = (d / "libdir").read_text()
+    cname = f"fether-probe-{os.getpid()}-{name}"
+    robot = subprocess.Popen(
+        ["docker", "run", "--rm", "--name", cname, "--network", "host", "-v", f"{d}:/m:ro",
+         "-e", f"LD_LIBRARY_PATH=/m/{libdir}", TRIXIE, "/m/probe_robot", str(robot_seconds)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    # Wait for the server: the probe prints "ready" once the daemon is up.
+    t0 = time.time()
+    time.sleep(3)
+    p = run([str(cli), "--host", "127.0.0.1", *cli_args], timeout=120)
+    try:
+        out, err = robot.communicate(timeout=robot_seconds + 30)
+    except subprocess.TimeoutExpired:
+        run(["docker", "kill", cname])
+        out, err = robot.communicate()
+    events, daemon = [], []
+    for line in (out + "\n" + err).splitlines():
+        line = line.rstrip()
+        if line.startswith("{"):
+            try:
+                events.append(json.loads(line))
+                continue
+            except json.JSONDecodeError:
+                pass
+        if line and not DAEMON_IGNORE.search(line):
+            daemon.append(line)
+    return {"name": name, "events": events, "daemon": daemon, "cli": p.stdout + p.stderr,
+            "cli_rc": p.returncode, "elapsed": round(time.time() - t0, 1)}
+
+
+def joystick_trace(events: list[dict]) -> list[str]:
+    """Distinct consecutive joystick states, timing removed."""
+    trace, last = [], None
+    for e in events:
+        if e.get("ev") != "joysticks" or not e["sticks"]:
+            continue
+        s = e["sticks"][0]
+        key = f"axes={s['axes'][:6]} buttons={s['buttons']:#x} avail_axes={s['axes_mask']:#x} avail_buttons={s['buttons_mask']:#x}"
+        if key != last:
+            trace.append(key)
+            last = key
+    return trace
+
+
+def conformance(d: Path, cli: Path) -> dict:
+    """Runs the scenarios against one mrclib. Returns hard failures, soft notes
+    and the decoded trace."""
+    hard, notes = [], []
+    res = {}
+
+    s = scenario(d, cli, "teleop", ["--pattern", "inputs", "--enable", "--mode", "teleop", "--seconds", "11"], 15)
+    ev = s["events"]
+    ready = [e for e in ev if e.get("ev") == "ready"]
+    if not ready or not ready[0].get("server_ready"):
+        raise RuntimeError("mrclib simulated server did not start: " + "\n".join(s["daemon"][-20:]))
+    ctl = [e for e in ev if e.get("ev") == "control"]
+    if not any(e["ds"] for e in ctl):
+        hard.append("The daemon never registered Fether as a connected Driver Station (control packets rejected)")
+    if not any(e["enabled"] and e["mode"] == 2 for e in ctl):
+        hard.append("Enable in teleop did not decode (no enabled control data with mode 2)")
+    desc = [e for e in ev if e.get("ev") == "descriptors" and e["count"]]
+    if not desc:
+        hard.append("Joystick descriptors (TCP 1740 tag 0x12) were not accepted")
+    elif not desc[-1]["descriptors"][0]["gamepad"]:
+        hard.append("The joystick descriptor decoded, but not as a gamepad")
+    trace = joystick_trace(ev)
+    if not trace:
+        hard.append("No joystick data decoded (UDP tag 0x2c)")
+    cli_out = s["cli"]
+    if "robot replying" not in cli_out:
+        hard.append("fether-cli never saw status replies (UDP 1110 robot to DS)")
+    if "[robot] teleop" not in cli_out:
+        hard.append("fether-cli never saw the robot report teleop enabled (status control byte)")
+    if "probe tick" not in cli_out:
+        hard.append("Robot prints did not reach fether-cli (TCP 1740 tag 0x0c)")
+    if "probe warning" not in cli_out:
+        hard.append("Robot warnings did not reach fether-cli (TCP 1740 tag 0x0b)")
+    if any(e.get("estop") for e in ctl):
+        hard.append("The daemon decoded an e-stop from Fether's packets")
+    res["teleop_opmode"] = sorted({e["opmode"] for e in ctl})
+    res["supports_opmodes"] = any(e["supports_opmodes"] for e in ctl)
+
+    a = scenario(d, cli, "auto", ["--pattern", "zero", "--enable", "--mode", "auto", "--seconds", "3"], 7)
+    if not any(e.get("ev") == "control" and e["enabled"] and e["mode"] == 1 for e in a["events"]):
+        hard.append("Enable in autonomous did not decode (no enabled control data with mode 1)")
+
+    k = scenario(d, cli, "drop", ["--pattern", "hold", "--enable", "--mode", "teleop", "--seconds", "6",
+                                  "--drop-after", "2.5"], 8)
+    kctl = [e for e in k["events"] if e.get("ev") == "control"]
+    on = [e["t"] for e in kctl if e["enabled"] and e["watchdog"]]
+    off = [e["t"] for e in kctl if on and e["t"] > on[-1] and not e["watchdog"]]
+    # The daemon logs how long after the last packet it cut the motors, in ns.
+    m = next((re.search(r"Watchdog timeout in daemon after (\d+)", l) for l in k["daemon"]
+              if "Watchdog timeout in daemon after" in l), None)
+    res["drop_cutoff_ms"] = round(int(m.group(1)) / 1e6) if m else None
+    if not on:
+        hard.append("Drop test: the robot never enabled")
+    elif not off:
+        hard.append("Drop test: the daemon's watchdog never dropped after Fether stopped sending")
+
+    daemon = sorted({re.sub(r"\d{4,}", "N", l) for sc in (s, a, k) for l in sc["daemon"] if DAEMON_NOTES.search(l)})
+    res.update(hard=hard, notes=notes, trace=trace, daemon_notes=daemon,
+               descriptor=desc[-1]["descriptors"][0] if desc else None)
+    return res
+
+
+# ---------------------------------------------------------------- main
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--state", type=Path)
+    ap.add_argument("--out", type=Path, default=Path("status.json"))
+    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--mrclib")
+    ap.add_argument("--record-trace", action="store_true")
+    args = ap.parse_args()
+    WORK.mkdir(parents=True, exist_ok=True)
+
+    baseline = json.loads((HERE / "baseline.json").read_text())
+    verified = json.loads(args.state.read_text())["verified"] if args.state else baseline["verified"]
+    expected = json.loads((HERE / "expected_trace.json").read_text()) if (HERE / "expected_trace.json").exists() else None
+
+    findings: list[dict] = []
+    status = "green"
+
+    def find(level: str, text: str) -> None:
+        nonlocal status
+        findings.append({"level": level, "text": text})
+        order = {"green": 0, "orange": 1, "red": 2}
+        if level in order and order[level] > order[status]:
+            status = level
+
+    latest: dict[str, str] = {}
+    try:
+        ds_tags = ls_tags(DS_REPO)
+        sc_tags = ls_tags(SC_REPO)
+        latest["ds"] = latest_ds(ds_tags)
+        latest["systemcore_beta"] = latest_systemcore(sc_tags, "beta")
+        latest["systemcore_alpha"] = latest_systemcore(sc_tags, "alpha")
+        try:
+            latest["wpilib"] = latest_ds(ls_tags(WPILIB_REPO))
+        except Exception as e:
+            log(f"wpilib tags: {e}")
+        versions = mrclib_versions()
+        latest["mrclib"] = args.mrclib or latest_mrclib_release(versions)
+    except Exception as e:
+        find("orange", f"Could not read the latest release versions: {e}")
+
+    labels = {"ds": "Driver Station", "systemcore_beta": "Systemcore image (official/beta hardware)",
+              "systemcore_alpha": "Systemcore image (alpha hardware)", "mrclib": "mrclib (DS server library)"}
+    new = {k: v for k, v in latest.items() if k in labels and v and v != verified.get(k)}
+    for k, v in new.items():
+        findings.append({"level": "info", "text": f"New {labels[k]}: {v} (verified: {verified.get(k)})"})
+
+    if "systemcore_beta" in new:
+        try:
+            for line in systemcore_changelog_since(verified["systemcore_beta"]):
+                find("orange", f"Systemcore changelog mentions the DS link: {line}")
+        except Exception as e:
+            find("orange", f"Could not read the Systemcore changelog: {e}")
+    if latest.get("ds") and latest.get("systemcore_beta") and year_major(latest["ds"]) != year_major(latest["systemcore_beta"]):
+        find("orange", f"Version mismatch: Systemcore {year_major(latest['systemcore_beta'])} says image, WPILib and DS "
+                       f"Year.Major must match, but the newest public Driver Station is {latest['ds']}")
+
+    result = {}
+    if new or args.force or args.record_trace:
+        try:
+            ensure_docker()
+            cli = build_cli()
+            v = latest.get("mrclib") or verified["mrclib"]
+            d = get_mrclib(v)
+            log(f"conformance against mrclib {v}")
+            result = conformance(d, cli)
+            result["mrclib"] = v
+            result["api_version"] = api_version(d)
+            result["headers"] = header_digest(d)
+            for h in result["hard"]:
+                find("red", h)
+            if args.record_trace:
+                (HERE / "expected_trace.json").write_text(json.dumps({
+                    "mrclib": v, "api_version": result["api_version"], "headers": result["headers"],
+                    "trace": result["trace"], "daemon_notes": result["daemon_notes"],
+                    "descriptor": result["descriptor"], "drop_cutoff_ms": result["drop_cutoff_ms"],
+                    "teleop_opmode": result["teleop_opmode"], "supports_opmodes": result["supports_opmodes"],
+                    "recorded": dt.date.today().isoformat()}, indent=2) + "\n")
+            elif expected:
+                if result["trace"] != expected["trace"]:
+                    diff = next((i for i, (a, b) in enumerate(zip(result["trace"], expected["trace"])) if a != b),
+                                min(len(result["trace"]), len(expected["trace"])))
+                    got = result["trace"][diff] if diff < len(result["trace"]) else "(nothing)"
+                    want = expected["trace"][diff] if diff < len(expected["trace"]) else "(nothing)"
+                    find("red", f"Joystick decode differs from the verified version at step {diff}: "
+                                f"got {got}, expected {want}")
+                if result["descriptor"] != expected["descriptor"]:
+                    find("red", f"Joystick descriptor decodes differently: {result['descriptor']} "
+                                f"(verified: {expected['descriptor']})")
+                for n in sorted(set(result["daemon_notes"]) - set(expected["daemon_notes"])):
+                    find("orange", f"New daemon message during the test: {n}")
+                for n in sorted(set(expected["daemon_notes"]) - set(result["daemon_notes"])):
+                    findings.append({"level": "info", "text": f"Daemon no longer logs: {n}"})
+                if result["api_version"] != expected["api_version"]:
+                    findings.append({"level": "info", "text": f"mrclib API version {expected['api_version']} -> {result['api_version']}"})
+                changed = [h for h, x in result["headers"].items() if expected["headers"].get(h) != x]
+                # DsComms.h/.hpp hold what the daemon decodes from the DS; the
+                # others are the robot program's side (op-mode lists, console).
+                wire = [h for h in changed if h.startswith("DsComms.")]
+                if wire:
+                    find("orange", "mrclib headers for decoded DS data changed: " + ", ".join(wire))
+                if set(changed) - set(wire):
+                    findings.append({"level": "info", "text": "mrclib robot-side headers changed: "
+                                     + ", ".join(sorted(set(changed) - set(wire)))})
+                if result["teleop_opmode"] != expected["teleop_opmode"] or result["supports_opmodes"] != expected["supports_opmodes"]:
+                    find("orange", f"Op-mode handling changed: opmode {result['teleop_opmode']} "
+                                   f"(verified {expected['teleop_opmode']}), supports_opmodes {result['supports_opmodes']}")
+                c, e = result["drop_cutoff_ms"], expected["drop_cutoff_ms"]
+                if c is None:
+                    find("orange", "The daemon no longer logs its watchdog cut-off; motor cut-off timing unverified")
+                elif e is not None and c > e + 50:
+                    find("orange", f"Daemon watchdog cut the motors {c} ms after the last packet (verified {e} ms)")
+        except Exception as e:
+            find("orange", f"Conformance test could not run: {e}")
+
+    headline = {
+        "green": "Fether's protocol matches the latest releases",
+        "orange": "A new release may affect Fether: review",
+        "red": "A new release breaks Fether's protocol",
+    }[status]
+    if status == "green" and not new:
+        headline = "No new Driver Station or Systemcore release"
+    out = {
+        "status": status,
+        "headline": headline,
+        "checked_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
+        "latest": latest,
+        "verified": verified if status != "green" else {**verified, **{k: latest[k] for k in labels if k in latest}},
+        "new": new,
+        "findings": findings,
+        "conformance": {k: result[k] for k in ("mrclib", "api_version", "drop_cutoff_ms", "teleop_opmode",
+                                               "supports_opmodes", "daemon_notes", "hard") if k in result}
+        if result else None,
+    }
+    args.out.write_text(json.dumps(out, indent=2) + "\n")
+    print(json.dumps({"status": status, "headline": headline, "findings": len(findings)}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
