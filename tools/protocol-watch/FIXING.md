@@ -22,3 +22,4 @@ The scheduled run tests the newest Fether code on `main` every morning (`check.p
 - Before pushing: `swift test` in `ios/Packages/FetherCore` passes and `check.py --daily` shows no red finding
 - The body says what changed upstream, the evidence (the finding lines before and after, the daemon log lines), what was changed and what still needs a person (for an encoding change: a hardware test on a robot)
 - No merge, no approval and no change to other branches
+- While such a PR is open and `check.py --daily` on its branch shows no red, the widget shows **yellow** ("Fix ready"). After you merge it, the next run tests `main` and the widget goes green if the fix holds

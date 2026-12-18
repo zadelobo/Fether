@@ -20,6 +20,7 @@ The Systemcore's Driver Station server lives in `MrcCommDaemon`, and the same se
 | --- | --- |
 | green | Nothing new, or new releases decode Fether exactly as the verified version did. The new versions become the verified ones |
 | orange | Something new that may matter: a DS-related changelog line, a new daemon message, a changed decode header or op-mode field, a slower watchdog, an image/DS version mismatch, or a check that could not run. Verified versions stay until someone reviews |
+| yellow (widget only) | The daily run fixed the problem in an open draft PR, and the check passes on that PR's branch. Merge it to go green |
 | red | The new daemon decodes Fether differently or not at all: rejected packets, no enable, a joystick step that differs, missing console, no watchdog cut-off |
 
 Orange and red persist across runs until the verified versions are moved forward (pass the new state with `--state`, or update `baseline.json`).

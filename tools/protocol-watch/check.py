@@ -390,7 +390,7 @@ def from_widget(w: dict) -> dict:
             return v
     def ds(v: str) -> str:
         return v if not v or v.startswith("v") else "v" + v
-    names = {"g": "green", "o": "orange", "r": "red"}
+    names = {"g": "green", "y": "yellow", "o": "orange", "r": "red"}
     verified = {"ds": ds(w.get("dsVerified", "")), "systemcore_beta": sc(w.get("systemcoreVerified", "")),
                 "mrclib": lib(w.get("mrclibVerified", ""))}
     latest = {"ds": ds(w.get("ds", "")), "systemcore_beta": sc(w.get("systemcore", "")), "mrclib": lib(w.get("mrclib", ""))}

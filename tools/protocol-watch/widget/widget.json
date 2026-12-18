@@ -1,1 +1,34 @@
-{"harness": "1.1", "name": "Fether protocol", "prompt": "A widget linked to an automated check for the newest Driver Station software and Systemcore image. When there is a new version, confirm changes to the robot communication protocol that may affect Fether. Red if there is an issue, orange if there may be an issue, otherwise green.", "look": {"level": 2, "style": "Plain card", "idea": "Do new DS or Systemcore releases break Fether", "hero": "A status lamp in green, orange or red", "verdict": "All clear / Review / Broken", "archetype": "level", "palette": "white card, ink, status color", "type": "default"}, "hosts": [], "location": false, "settings": [], "connector": null, "feed": true, "updates": [{"kind": "routine", "origin": "inferred", "words": "check for new versions", "cron": "CRON_TZ=America/Chicago 52 5 * * *", "when": "every morning at about 6", "reads": [], "most": {"findings": 5, "history": 30}}]}
+{
+ "skill": "8c08d1b6.bcfc5693",
+ "harness": "1.1",
+ "name": "Fether protocol",
+ "prompt": "A widget linked to an automated check for the newest Driver Station software and Systemcore image. When there is a new version, confirm changes to the robot communication protocol that may affect Fether. Red if there is an issue, orange if there may be an issue, yellow when the issue is fixed and a pull request is set up to merge the fix, otherwise green.",
+ "look": {
+  "level": 2,
+  "style": "Plain card",
+  "idea": "Do new DS or Systemcore releases break Fether",
+  "hero": "A status lamp in green, yellow, orange or red",
+  "archetype": "level",
+  "palette": "white card, ink, status color",
+  "type": "default"
+ },
+ "hosts": [],
+ "location": false,
+ "settings": [],
+ "connector": null,
+ "feed": true,
+ "updates": [
+  {
+   "kind": "routine",
+   "origin": "inferred",
+   "words": "check for new versions",
+   "cron": "CRON_TZ=America/Chicago 52 5 * * *",
+   "when": "every morning at about 6",
+   "reads": [],
+   "most": {
+    "findings": 5,
+    "history": 30
+   }
+  }
+ ]
+}
