@@ -24,6 +24,10 @@ The Systemcore's Driver Station server lives in `MrcCommDaemon`, and the same se
 
 Orange and red persist across runs until the verified versions are moved forward (pass the new state with `--state`, or update `baseline.json`).
 
+## Daily run and fixes
+
+The scheduled task runs `check.py --daily --state <widget data.json>` on a checkout of `main`, so the status follows the Fether code in the repository as well as upstream releases. When the result is orange or red it may open one draft PR for the kinds of problem listed in [FIXING.md](FIXING.md), and reports everything else on the widget.
+
 ## Limits
 
 - The Driver Station itself is closed source and its release assets are not reachable from cloud sessions, so a new DS release is tracked by tag only. What Fether depends on is the robot side, which this does test

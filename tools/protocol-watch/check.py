@@ -18,7 +18,8 @@ Writes a status JSON (see README.md) with a verdict:
 --state is the previous status JSON (its verified versions and history);
 without it baseline.json is used. --accept, after a human review, moves the
 verified versions to that state's latest ones before checking.
---force runs the conformance test even when nothing is new.
+--force runs the conformance test even when nothing is new. --daily also runs
+FetherCore's tests, so the checked-out Fether code is tested every time.
 --record-trace writes expected_trace.json from the run (use with the baseline
 mrclib only).
 """
@@ -406,6 +407,8 @@ def main() -> int:
     ap.add_argument("--state", type=Path)
     ap.add_argument("--out", type=Path, default=Path("status.json"))
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--daily", action="store_true",
+                    help="test the checked-out Fether code every time: FetherCore tests plus conformance")
     ap.add_argument("--mrclib")
     ap.add_argument("--record-trace", action="store_true")
     ap.add_argument("--accept", action="store_true",
@@ -466,6 +469,23 @@ def main() -> int:
                        f"Year.Major must match, but the newest public Driver Station is {latest['ds']}")
 
     result = {}
+    if args.daily:
+        args.force = True
+        sha = run(["git", "-C", str(REPO), "log", "-1", "--format=%h %s"], timeout=30).stdout.strip()
+        branch = run(["git", "-C", str(REPO), "rev-parse", "--abbrev-ref", "HEAD"], timeout=30).stdout.strip()
+        findings.append({"level": "info", "text": f"Tested Fether {branch} at {sha[:60]}"})
+        try:
+            log("running FetherCore tests")
+            p = run([swift_bin(), "test"], cwd=PKG, timeout=1800)
+            m = re.findall(r"Executed (\d+) tests?, with (\d+) failures?", p.stdout)
+            if p.returncode != 0:
+                fails = re.findall(r"error: (.*)", p.stdout + p.stderr)[:3]
+                find("red", "Fether's own FetherCore tests fail: " + ("; ".join(fails) or (p.stdout + p.stderr)[-300:]))
+            elif m:
+                findings.append({"level": "info", "text": f"FetherCore tests pass ({m[-1][0]} tests)"})
+        except Exception as e:
+            find("orange", f"FetherCore tests could not run: {e}")
+
     if new or args.force or args.record_trace:
         try:
             ensure_docker()
