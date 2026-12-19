@@ -14,6 +14,8 @@ Writes final.json: status.json plus "github": {"issue", "pr", ...} and the final
 
     github_report.py report --status status.json [--pr-status pr-status.json] --out final.json
     github_report.py find-pr            prints the open fix PR's branch, or nothing
+    github_report.py should-attempt --status status.json
+        prints yes, or no when an open fix PR or issue already covers this problem
     github_report.py test --status status.json
         opens a draft PR from protocol-watch/test-<run> and a test issue, both with
         the report block, then closes both and deletes the branch
@@ -74,14 +76,50 @@ def problems(status: dict) -> list[dict]:
     return [f for f in status.get("findings", []) if f["level"] in ACTION]
 
 
-def fingerprint(status: dict, pr_state=None) -> str:
-    # The fix step's outcome is part of it, so the first real attempt is reported once.
-    notes = os.environ.get("ATTEMPT_NOTES", "")
-    attempted = os.environ.get("CLAUDE_OUTCOME", "") not in ("", "skipped") and bool(notes) and os.path.exists(notes)
-    # A change in the fix PR (opened, findings cleared, robot test needed) is reported too.
-    key = json.dumps([sorted(f["text"] for f in problems(status)), status.get("latest", {}), attempted, pr_state],
-                     sort_keys=True)
+def problem_key(status: dict) -> str:
+    """What the problem is: the findings that need a fix and the versions tested. The same key on another day
+    means the same problem."""
+    key = json.dumps([sorted(f["text"] for f in problems(status)), status.get("latest", {})], sort_keys=True)
     return hashlib.sha256(key.encode()).hexdigest()[:12]
+
+
+def fingerprint(status: dict, pr_state=None) -> str:
+    # The problem plus the fix PR's state (opened, findings cleared, robot test needed, color): the issue gets a
+    # comment only when one of these changes.
+    key = json.dumps([problem_key(status), pr_state], sort_keys=True)
+    return hashlib.sha256(key.encode()).hexdigest()[:12]
+
+
+def thread_text(number: int, body: str | None) -> str:
+    text = body or ""
+    for c in gh("GET", f"/issues/{number}/comments?per_page=100") or []:
+        text += c.get("body") or ""
+    return text
+
+
+def problem_markers(text: str) -> set[str]:
+    import re
+    return set(re.findall(r"protocol-watch:problem=([0-9a-f]{12})", text))
+
+
+def should_attempt(args) -> int:
+    """Prints yes or no: attempt a fix only when no open fix PR or issue already covers this problem, so a problem
+    you have not dealt with yet gets no second PR or issue. An open fix PR with no problem marker counts as the
+    same problem."""
+    status = json.load(open(args.status))
+    key = problem_key(status)
+    reason, attempt = "", True
+    pr = open_fix_pr()
+    if pr:
+        marks = problem_markers(thread_text(pr["number"], pr.get("body")))
+        if not marks or key in marks:
+            attempt, reason = False, f"fix PR #{pr['number']} for this problem is still open"
+    issue = open_issue()
+    if attempt and issue and key in problem_markers(thread_text(issue["number"], issue.get("body"))):
+        attempt, reason = False, f"issue #{issue['number']} for this problem is still open"
+    summary(f"Fix attempt: {'yes' if attempt else 'no, ' + reason}")
+    print("yes" if attempt else "no")  # last line: the workflow reads it
+    return 0
 
 
 def open_fix_pr() -> dict | None:
@@ -106,7 +144,8 @@ def issue_body(status: dict, why: str, fp: str = "") -> str:
               "Check each finding against `tools/protocol-watch/FIXING.md`. For a protocol change, capture the "
               "official Driver Station on the new version and compare with the README's protocol tables, then "
               "confirm on a robot.", "",
-              f"[Workflow run]({RUN_URL})", "", f"<!-- protocol-watch:fp={fp} -->"]
+              f"[Workflow run]({RUN_URL})", "", f"<!-- protocol-watch:fp={fp} -->",
+              f"<!-- protocol-watch:problem={problem_key(status)} -->"]
     return "\n".join(lines)
 
 
@@ -135,6 +174,12 @@ def report(args) -> int:
         files = [f["filename"] for f in gh("GET", f"/pulls/{pr['number']}/files?per_page=100") or []]
         robot = ROBOT_LABEL in labels or any(f.startswith("ios/") for f in files)
         result["pr"]["needs_robot_test"] = robot
+        # Tie the PR to the problem it was opened for, so later runs open no second PR for it.
+        if needs_fix and not problem_markers(thread_text(pr["number"], pr.get("body"))):
+            gh("POST", f"/issues/{pr['number']}/comments",
+               {"body": "The daily protocol watch tracks this PR as the fix for the problem below. While it is open, "
+                        "the watch opens no other PR or issue for the same problem.\n\n" + status.get("report_md", "") +
+                        f"\n\n<!-- protocol-watch:problem={problem_key(status)} -->"})
         if needs_fix and pr_status and not left:
             if robot:
                 set_color("orange", f"Fix PR #{pr['number']} needs a robot test")
@@ -158,6 +203,9 @@ def report(args) -> int:
         left_txt = "".join(f"\n- **{f['level']}**: {f['text']}" for f in left) if pr_status else ""
         why = (f"Fix PR #{pr['number']} is open, but it does not clear every finding: on its branch "
                f"`check.py --daily` still reports these:{left_txt or ' (the branch could not be checked)'}")
+    elif os.environ.get("ATTEMPT_DECISION") == "no":
+        why = ("No new fix attempt today: an open issue or fix PR already covers this problem. Close or merge it, "
+               "or wait for the findings or versions to change, and the next run tries again.")
     elif outcome in ("", "skipped"):
         why = ("No fix was attempted: the Claude Code step is not set up. Add an `ANTHROPIC_API_KEY` or "
                "`CLAUDE_CODE_OAUTH_TOKEN` repository secret, or run `/install-github-app` in Claude Code.")
@@ -272,8 +320,10 @@ def main() -> int:
     sub.add_parser("find-pr")
     t = sub.add_parser("test")
     t.add_argument("--status", required=True)
+    a = sub.add_parser("should-attempt")
+    a.add_argument("--status", required=True)
     args = ap.parse_args()
-    return {"report": report, "find-pr": find_pr, "test": test}[args.cmd](args)
+    return {"report": report, "find-pr": find_pr, "test": test, "should-attempt": should_attempt}[args.cmd](args)
 
 
 if __name__ == "__main__":
