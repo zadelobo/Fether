@@ -117,6 +117,17 @@ def should_attempt(args) -> int:
     issue = open_issue()
     if attempt and issue and key in problem_markers(thread_text(issue["number"], issue.get("body"))):
         attempt, reason = False, f"issue #{issue['number']} for this problem is still open"
+        # Closing a fix PR for this problem after the issue's last update is you asking for another try.
+        last = max([issue.get("updated_at") or ""] + [c.get("created_at") or "" for c in
+                   gh("GET", f"/issues/{issue['number']}/comments?per_page=100") or []
+                   if f"protocol-watch:problem={key}" in (c.get("body") or "")])
+        for p in gh("GET", "/pulls?state=closed&per_page=30&sort=updated&direction=desc") or []:
+            ref = p["head"]["ref"]
+            if (ref.startswith("protocol-watch/") and not ref.startswith("protocol-watch/test-") and not p.get("merged_at")
+                    and (p.get("closed_at") or "") > last and key in problem_markers(thread_text(p["number"], p.get("body")))):
+                attempt, reason = True, ""
+                summary(f"Fix PR #{p['number']} for this problem was closed after the issue's last update: trying again")
+                break
     summary(f"Fix attempt: {'yes' if attempt else 'no, ' + reason}")
     print("yes" if attempt else "no")  # last line: the workflow reads it
     return 0
