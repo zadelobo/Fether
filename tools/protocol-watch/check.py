@@ -441,9 +441,15 @@ def main() -> int:
                     help="test the checked-out Fether code every time: FetherCore tests plus conformance")
     ap.add_argument("--mrclib")
     ap.add_argument("--record-trace", action="store_true")
+    ap.add_argument("--repo", type=Path,
+                    help="test the Fether code in this checkout (default: the one holding this script)")
     ap.add_argument("--accept", action="store_true",
                     help="after review: treat the latest versions as verified, then check")
     args = ap.parse_args()
+    if args.repo:
+        global REPO, PKG
+        REPO = args.repo.resolve()
+        PKG = REPO / "ios" / "Packages" / "FetherCore"
     WORK.mkdir(parents=True, exist_ok=True)
 
     baseline = json.loads((HERE / "baseline.json").read_text())
