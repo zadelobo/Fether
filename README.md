@@ -93,7 +93,7 @@ Each message is `[u16 length BE][tag][payload]`, length counting tag + payload; 
 
 | Tag | Direction | Content | |
 | --- | --- | --- | --- |
-| `0xfe` | DS to robot | Hello, no payload, sent first. Without it the robot still sends prints and errors, but not alerts or version info | confirmed |
+| `0xfe` | DS to robot | Hello, no payload, sent first. Without it the robot still sends prints and errors, but not alerts or version info | confirmed on the 2027.0 image; the mrclib 2027.1.3 simulated daemon logs it as `Unknown Tag 254` (see Known issues) |
 | `0x12` | DS to robot | Joystick descriptors: `[count]`, then per joystick in slot order `[isGamepad][gamepadType][supportedOutputs][name length][name]` (the `MRC_JoystickDescriptor` fields in WPILib's `mrclib/DsComms.h`; `gamepadType` is `GenericHID.HIDType`, outputs the `SupportedOutputs` bits). Count 0 clears them; a count that doesn't match is ignored. Descriptors stay on the robot after the DS leaves | confirmed |
 | `0x1b` | DS to robot | `0x02`, every 10 s | inferred (liveness) |
 | `0x0c` | robot to DS | Print: `[f32 robot time][u16 sequence][UTF-8 text]`, one line per message. Unicode and lines over 1 KB arrive intact | confirmed |
@@ -242,7 +242,7 @@ cd ios/Packages/FetherCore && swift build && swift test
 
 ## Known issues
 
-- The protocol comes from an alpha Driver Station and a beta Systemcore image; a later release may change it. If the robot stops responding after an update, capture the official Driver Station again and compare with [Driver Station protocol](#driver-station-protocol) (the fixtures and tests make a diff easy). [`tools/protocol-watch`](tools/protocol-watch/README.md) checks each new Driver Station, Systemcore image and mrclib release without a robot, by driving mrclib's simulated daemon with `fether-cli`. As of 2026-12-18 the Systemcore 2027.1 daemon still decodes every Fether input, enable, mode, descriptor and console message as before, but logs Fether's TCP hello (`0xfe`) as an unknown tag, and the image expects a 2027.1 Driver Station that is not yet public
+- The protocol comes from an alpha Driver Station and a beta Systemcore image; a later release may change it. If the robot stops responding after an update, capture the official Driver Station again and compare with [Driver Station protocol](#driver-station-protocol) (the fixtures and tests make a diff easy). [`tools/protocol-watch`](tools/protocol-watch/README.md) checks each new Driver Station, Systemcore image and mrclib release without a robot, by driving mrclib's simulated daemon with `fether-cli`. As of 2026-12-18 the Systemcore 2027.1 daemon still decodes every Fether input, enable, mode, descriptor and console message as before, but logs Fether's TCP hello (`0xfe`) as `Unknown Tag 254`, and the image expects a 2027.1 Driver Station that is not yet public. Disassembling the mrclib 2027.1.3 daemon's TCP handler (`RobotDaemon::Pimpl::OnStream`) shows it handles tags `0x07`, `0x0e`, `0x12` and `0x1b`, silently ignores `0xff`, and logs every other tag as unknown. Fether still sends `0xfe` first because the 2027.0 image needs it for alerts and version info; whether 2027.1 turns those on some other way (or by a tag the simulated daemon does not handle) is unknown and needs a robot test with a 2027.1 image and the official Driver Station capture
 - Inferred fields: control bytes 2, 4 (`0x40`) and 15, status byte 4 bits other than `0x20`, the battery tag, the `0x1b` liveness message, and the warning/error flag. They are sent as the official Driver Station sends them
 
 ## License
