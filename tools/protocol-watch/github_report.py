@@ -68,11 +68,13 @@ def problems(status: dict) -> list[dict]:
     return [f for f in status.get("findings", []) if f["level"] in ("red", "orange")]
 
 
-def fingerprint(status: dict) -> str:
+def fingerprint(status: dict, pr_state=None) -> str:
     # The fix step's outcome is part of it, so the first real attempt is reported once.
     notes = os.environ.get("ATTEMPT_NOTES", "")
     attempted = os.environ.get("CLAUDE_OUTCOME", "") not in ("", "skipped") and bool(notes) and os.path.exists(notes)
-    key = json.dumps([sorted(f["text"] for f in problems(status)), status.get("latest", {}), attempted], sort_keys=True)
+    # A change in the fix PR (opened, findings cleared, robot test needed) is reported too.
+    key = json.dumps([sorted(f["text"] for f in problems(status)), status.get("latest", {}), attempted, pr_state],
+                     sort_keys=True)
     return hashlib.sha256(key.encode()).hexdigest()[:12]
 
 
@@ -90,7 +92,7 @@ def open_issue() -> dict | None:
     return None
 
 
-def issue_body(status: dict, why: str) -> str:
+def issue_body(status: dict, why: str, fp: str = "") -> str:
     lines = [status.get("report_md", ""), "", "### Findings", ""]
     lines += [f"- **{f['level']}**: {f['text']}" for f in problems(status)] or ["- (none)"]
     lines += ["", "### Fix attempt", "", why, "",
@@ -98,7 +100,7 @@ def issue_body(status: dict, why: str) -> str:
               "Check each finding against `tools/protocol-watch/FIXING.md`. For a protocol change, capture the "
               "official Driver Station on the new version and compare with the README's protocol tables, then "
               "confirm on a robot.", "",
-              f"[Workflow run]({RUN_URL})", "", f"<!-- protocol-watch:fp={fingerprint(status)} -->"]
+              f"[Workflow run]({RUN_URL})", "", f"<!-- protocol-watch:fp={fp} -->"]
     return "\n".join(lines)
 
 
@@ -152,17 +154,19 @@ def report(args) -> int:
             why = "Claude Code attempted a fix, but no attempt passed the tests and the check, so no PR was opened."
         if notes:
             why += "\n\n<details><summary>What was attempted</summary>\n\n" + notes[:6000] + "\n\n</details>"
-        fp = fingerprint(status)
+        prs = result.get("pr") or {}
+        pr_state = [prs.get("number"), prs.get("findings_left"), prs.get("needs_robot_test")] if prs else None
+        fp = fingerprint(status, pr_state)
         if not issue:
             issue = gh("POST", "/issues", {"title": f"Protocol watch: {final['headline'][:80]}",
-                                           "body": issue_body(status, why), "labels": [LABEL]})
+                                           "body": issue_body(status, why, fp), "labels": [LABEL]})
             summary(f"Opened issue #{issue['number']}: {issue['html_url']}")
         else:
             seen = issue.get("body") or ""
             for c in gh("GET", f"/issues/{issue['number']}/comments?per_page=100") or []:
                 seen += c.get("body") or ""
             if f"protocol-watch:fp={fp}" not in seen:
-                gh("POST", f"/issues/{issue['number']}/comments", {"body": "Findings or versions changed.\n\n" + issue_body(status, why)})
+                gh("POST", f"/issues/{issue['number']}/comments", {"body": "The findings, versions or fix PR changed.\n\n" + issue_body(status, why, fp)})
                 summary(f"Updated issue #{issue['number']}")
             else:
                 summary(f"Issue #{issue['number']} already has these findings")
