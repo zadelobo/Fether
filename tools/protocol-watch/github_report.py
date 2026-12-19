@@ -89,7 +89,7 @@ def open_issue() -> dict | None:
 def issue_body(status: dict, why: str) -> str:
     lines = [status.get("report_md", ""), "", "### Findings", ""]
     lines += [f"- **{f['level']}**: {f['text']}" for f in problems(status)] or ["- (none)"]
-    lines += ["", "### Why it was not fixed automatically", "", why, "",
+    lines += ["", "### Fix attempt", "", why, "",
               "### What a person needs to do", "",
               "Check each finding against `tools/protocol-watch/FIXING.md`. For a protocol change, capture the "
               "official Driver Station on the new version and compare with the README's protocol tables, then "
@@ -116,11 +116,20 @@ def report(args) -> int:
     issue = open_issue()
     if final["status"] in ("orange", "red"):
         ensure_label()
-        why = ("No fix PR: the problem is on the \"Never fix, only report\" list in `tools/protocol-watch/FIXING.md`, "
-               "the automatic fix did not pass, or the Claude Code step is not set up (no `ANTHROPIC_API_KEY` or "
-               "`CLAUDE_CODE_OAUTH_TOKEN` secret).")
+        outcome = os.environ.get("CLAUDE_OUTCOME", "")
+        notes_path = os.environ.get("ATTEMPT_NOTES", "")
+        notes = open(notes_path).read().strip() if notes_path and os.path.exists(notes_path) else ""
         if pr:
-            why = f"Fix PR #{pr['number']} is open but `check.py --daily` on its branch still shows a red finding."
+            why = f"Fix PR #{pr['number']} is open, but `check.py --daily` on its branch still shows a red finding."
+        elif outcome in ("", "skipped"):
+            why = ("No fix was attempted: the Claude Code step is not set up. Add an `ANTHROPIC_API_KEY` or "
+                   "`CLAUDE_CODE_OAUTH_TOKEN` repository secret, or run `/install-github-app` in Claude Code.")
+        elif outcome == "failure":
+            why = "The Claude Code fix step failed to run to the end. See the workflow run log."
+        else:
+            why = "Claude Code attempted a fix, but no attempt passed the tests and the check, so no PR was opened."
+        if notes:
+            why += "\n\n<details><summary>What was attempted</summary>\n\n" + notes[:6000] + "\n\n</details>"
         fp = fingerprint(status)
         if not issue:
             issue = gh("POST", "/issues", {"title": f"Protocol watch: {final['headline'][:80]}",
