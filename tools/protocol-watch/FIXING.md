@@ -25,7 +25,7 @@ Everything else is `info`: context for a person, such as new versions, changelog
 
 ## One PR or issue per problem
 
-A problem is the set of findings that need a fix together with the versions tested. Each issue and fix PR is marked with that problem's key. While an issue or fix PR for a problem is still open (you have not closed or merged it yet), the run makes **no new fix attempt and opens no new PR or issue** for the same problem. The issue only gets a comment when something about it changes. A new attempt happens when the findings or versions change, or after you close or merge the open one. An open fix PR with no marker counts as the same problem.
+A problem is the set of findings that need a fix together with the versions tested. Each issue and fix PR is marked with that problem's key. While an issue or fix PR for a problem is still open (you have not closed or merged it yet), the run makes **no new fix attempt and opens no new PR or issue** for the same problem. The issue only gets a comment when something about it changes. A new attempt happens when the findings or versions change, after you close or merge the open one, or after you close a fix PR for the problem (closing a fix PR asks for another try, even while its issue stays open). An open fix PR with no marker counts as the same problem.
 
 ## Always attempt
 
