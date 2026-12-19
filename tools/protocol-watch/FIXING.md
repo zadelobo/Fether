@@ -23,6 +23,10 @@ The check sorts its findings into levels. Only these three need a fix:
 
 Everything else is `info`: context for a person, such as new versions, changelog lines that mention the Driver Station, the version mismatch between the image and the newest public Driver Station, and header or API version changes that did not change what the test sees. Info never needs a fix and never changes the color.
 
+## One PR or issue per problem
+
+A problem is the set of findings that need a fix together with the versions tested. Each issue and fix PR is marked with that problem's key. While an issue or fix PR for a problem is still open (you have not closed or merged it yet), the run makes **no new fix attempt and opens no new PR or issue** for the same problem. The issue only gets a comment when something about it changes. A new attempt happens when the findings or versions change, or after you close or merge the open one. An open fix PR with no marker counts as the same problem.
+
 ## Always attempt
 
 For each finding at level `break`, `change` or `error`, find the cause and make the smallest change that addresses it, in Fether (`ios/`) or in the checker (`tools/protocol-watch/`). Use what the run can see: the daemon's own log lines and decoded output in the conformance run, the mrclib headers (`DsComms.h`, `DsCommsControl.h`) and library strings of the old and new versions, the Systemcore changelog, and the README's protocol tables. Examples:
