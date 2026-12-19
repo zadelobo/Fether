@@ -69,7 +69,8 @@ def problems(status: dict) -> list[dict]:
 
 def fingerprint(status: dict) -> str:
     # The fix step's outcome is part of it, so the first real attempt is reported once.
-    attempted = os.environ.get("CLAUDE_OUTCOME", "") not in ("", "skipped")
+    notes = os.environ.get("ATTEMPT_NOTES", "")
+    attempted = os.environ.get("CLAUDE_OUTCOME", "") not in ("", "skipped") and bool(notes) and os.path.exists(notes)
     key = json.dumps([sorted(f["text"] for f in problems(status)), status.get("latest", {}), attempted], sort_keys=True)
     return hashlib.sha256(key.encode()).hexdigest()[:12]
 
@@ -128,6 +129,9 @@ def report(args) -> int:
                    "`CLAUDE_CODE_OAUTH_TOKEN` repository secret, or run `/install-github-app` in Claude Code.")
         elif outcome == "failure":
             why = "The Claude Code fix step failed to run to the end. See the workflow run log."
+        elif not notes:
+            why = ("The Claude Code step ran but left no attempt notes, so no fix was attempted. The action skips itself "
+                   "when the workflow file differs from the one on the default branch; see the workflow run's annotations.")
         else:
             why = "Claude Code attempted a fix, but no attempt passed the tests and the check, so no PR was opened."
         if notes:
