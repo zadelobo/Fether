@@ -1,8 +1,8 @@
 {
- "skill": "8c08d1b6.bcfc5693",
+ "skill": "070e2f67.cdd7949a",
  "harness": "1.1",
  "name": "Fether protocol",
- "prompt": "A widget linked to an automated check for the newest Driver Station software and Systemcore image. When there is a new version, confirm changes to the robot communication protocol that may affect Fether. Red if there is an issue, orange if there may be an issue, yellow when the issue is fixed and a pull request is set up to merge the fix, otherwise green.",
+ "prompt": "A widget linked to an automated check for the newest Driver Station software and Systemcore image. When there is a new version, confirm changes to the robot communication protocol that may affect Fether. Green: up to date and works with the current versions. Yellow: minor changes that can be confirmed to work without a robot, PR generated. Orange: major changes that need a physical robot test to approve, PR generated. Red: changes for which a solution or PR cannot be generated for any reason.",
  "look": {
   "level": 2,
   "style": "Plain card",
