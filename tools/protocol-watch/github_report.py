@@ -26,6 +26,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -62,11 +63,11 @@ def summary(text: str) -> None:
             f.write(text + "\n")
 
 
-def ensure_label() -> None:
+def ensure_label(name: str = LABEL, color: str = "fbca04", desc: str = "Daily protocol watch") -> None:
     try:
-        gh("GET", f"/labels/{LABEL}")
+        gh("GET", f"/labels/{name}")
     except RuntimeError:
-        gh("POST", "/labels", {"name": LABEL, "color": "fbca04", "description": "Daily protocol watch"})
+        gh("POST", "/labels", {"name": name, "color": color, "description": desc})
 
 
 ACTION = ("break", "change", "error")  # finding levels that need a fix
@@ -76,61 +77,63 @@ def problems(status: dict) -> list[dict]:
     return [f for f in status.get("findings", []) if f["level"] in ACTION]
 
 
-def problem_key(status: dict) -> str:
-    """What the problem is: the findings that need a fix and the versions tested. The same key on another day
-    means the same problem."""
-    key = json.dumps([sorted(f["text"] for f in problems(status)), status.get("latest", {})], sort_keys=True)
-    return hashlib.sha256(key.encode()).hexdigest()[:12]
+def h12(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:12]
 
 
-def fingerprint(status: dict, pr_state=None) -> str:
-    # The problem plus the fix PR's state (opened, findings cleared, robot test needed, color): the issue gets a
-    # comment only when one of these changes.
-    key = json.dumps([problem_key(status), pr_state], sort_keys=True)
-    return hashlib.sha256(key.encode()).hexdigest()[:12]
+def finding_key(f: dict) -> str:
+    """One problem = one finding, whatever release it is seen in. Measured times (such as a watchdog cut-off in ms)
+    vary a little from run to run, so they are left out of the key."""
+    return h12(re.sub(r"\d+ ms", "N ms", f["text"]))
+
+
+def versions_key(status: dict) -> str:
+    return h12(status.get("latest", {}))
+
+
+def year_major(v: str) -> str:
+    m = re.search(r"(\d{4})\.(\d+)", v or "")
+    return f"{m.group(1)}.{m.group(2)}" if m else ""
+
+
+def version_labels(status: dict) -> list[str]:
+    """Labels for the releases a finding was seen in, such as systemcore-2027.1 and ds-2027.0."""
+    latest, out = status.get("latest", {}), []
+    for prefix, key, color in (("systemcore", "systemcore_beta", "0e8a16"), ("ds", "ds", "1d76db")):
+        ym = year_major(latest.get(key, ""))
+        if ym:
+            name = f"{prefix}-{ym}"
+            ensure_label(name, color, f"Protocol watch finding seen with {prefix} {ym}")
+            out.append(name)
+    return out
+
+
+def season_milestone(status: dict) -> int | None:
+    """The milestone for the season of the Systemcore release, such as '2027 season'."""
+    ym = year_major(status.get("latest", {}).get("systemcore_beta", ""))
+    if not ym:
+        return None
+    title = f"{ym.split('.')[0]} season"
+    for m in gh("GET", "/milestones?state=all&per_page=100") or []:
+        if m["title"] == title:
+            return m["number"]
+    return gh("POST", "/milestones", {"title": title, "description": "FRC season tracked by the protocol watch"})["number"]
+
+
+_threads: dict[int, str] = {}
 
 
 def thread_text(number: int, body: str | None) -> str:
-    text = body or ""
-    for c in gh("GET", f"/issues/{number}/comments?per_page=100") or []:
-        text += c.get("body") or ""
-    return text
+    if number not in _threads:
+        text = body or ""
+        for c in gh("GET", f"/issues/{number}/comments?per_page=100") or []:
+            text += c.get("body") or ""
+        _threads[number] = text
+    return _threads[number]
 
 
-def problem_markers(text: str) -> set[str]:
-    import re
-    return set(re.findall(r"protocol-watch:problem=([0-9a-f]{12})", text))
-
-
-def should_attempt(args) -> int:
-    """Prints yes or no: attempt a fix only when no open fix PR or issue already covers this problem, so a problem
-    you have not dealt with yet gets no second PR or issue. An open fix PR with no problem marker counts as the
-    same problem."""
-    status = json.load(open(args.status))
-    key = problem_key(status)
-    reason, attempt = "", True
-    pr = open_fix_pr()
-    if pr:
-        marks = problem_markers(thread_text(pr["number"], pr.get("body")))
-        if not marks or key in marks:
-            attempt, reason = False, f"fix PR #{pr['number']} for this problem is still open"
-    issue = open_issue()
-    if attempt and issue and key in problem_markers(thread_text(issue["number"], issue.get("body"))):
-        attempt, reason = False, f"issue #{issue['number']} for this problem is still open"
-        # Closing a fix PR for this problem after the issue's last update is you asking for another try.
-        last = max([issue.get("updated_at") or ""] + [c.get("created_at") or "" for c in
-                   gh("GET", f"/issues/{issue['number']}/comments?per_page=100") or []
-                   if f"protocol-watch:problem={key}" in (c.get("body") or "")])
-        for p in gh("GET", "/pulls?state=closed&per_page=30&sort=updated&direction=desc") or []:
-            ref = p["head"]["ref"]
-            if (ref.startswith("protocol-watch/") and not ref.startswith("protocol-watch/test-") and not p.get("merged_at")
-                    and (p.get("closed_at") or "") > last and key in problem_markers(thread_text(p["number"], p.get("body")))):
-                attempt, reason = True, ""
-                summary(f"Fix PR #{p['number']} for this problem was closed after the issue's last update: trying again")
-                break
-    summary(f"Fix attempt: {'yes' if attempt else 'no, ' + reason}")
-    print("yes" if attempt else "no")  # last line: the workflow reads it
-    return 0
+def markers(text: str, kind: str) -> set[str]:
+    return set(re.findall(rf"protocol-watch:{kind}=([0-9a-f]+)", text))
 
 
 def open_fix_pr() -> dict | None:
@@ -140,32 +143,135 @@ def open_fix_pr() -> dict | None:
     return None
 
 
-def open_issue() -> dict | None:
-    for it in gh("GET", f"/issues?state=open&labels={LABEL}&per_page=100") or []:
-        if "pull_request" not in it and not it["title"].startswith("Protocol watch: test"):
+def watch_issues(state: str) -> list[dict]:
+    return [it for it in gh("GET", f"/issues?state={state}&labels={LABEL}&per_page=100") or []
+            if "pull_request" not in it and not it["title"].startswith("Protocol watch: test")]
+
+
+def issue_for(fkey: str, issues: list[dict]) -> dict | None:
+    for it in issues:
+        if fkey in markers(thread_text(it["number"], it.get("body")), "finding"):
             return it
     return None
 
 
-def issue_body(status: dict, why: str, fp: str = "") -> str:
-    lines = [status.get("report_md", ""), "", "### Findings", ""]
-    lines += [f"- **{f['level']}**: {f['text']}" for f in problems(status)] or ["- (none)"]
-    lines += ["", "### Fix attempt", "", why, "",
+def pr_covers(pr: dict | None, fkey: str) -> bool:
+    """A fix PR covers a finding it is marked for. One with no finding marker covers every finding."""
+    if not pr:
+        return False
+    marks = markers(thread_text(pr["number"], pr.get("body")), "finding")
+    return not marks or fkey in marks
+
+
+def retry_asked(fkey: str, issue: dict) -> int | None:
+    """A fix PR for this finding that you closed (not merged) after the issue's last update asks for another try."""
+    last = issue.get("updated_at") or ""
+    for p in gh("GET", "/pulls?state=closed&per_page=30&sort=updated&direction=desc") or []:
+        ref = p["head"]["ref"]
+        if (ref.startswith("protocol-watch/") and not ref.startswith("protocol-watch/test-") and not p.get("merged_at")
+                and (p.get("closed_at") or "") > last
+                and fkey in markers(thread_text(p["number"], p.get("body")), "finding")):
+            return p["number"]
+    return None
+
+
+def should_attempt(args) -> int:
+    """Prints yes or no. A fix is attempted for a finding that has no open issue yet, whose open issue has not seen
+    the versions tested today (a new release), or whose fix PR you closed to ask for another try. A finding that an
+    open fix PR covers, or whose open issue already saw these versions, gets no new attempt, PR or issue.
+    With --issues-out, writes {finding text: open issue number} for the fix step's "Fixes #N" lines."""
+    status = json.load(open(args.status))
+    vk, pr, issues = versions_key(status), open_fix_pr(), watch_issues("open")
+    attempt, reasons, mapping = False, [], {}
+    for f in problems(status):
+        fk = finding_key(f)
+        if pr_covers(pr, fk):
+            reasons.append(f"fix PR #{pr['number']} covers: {f['text']}")
+            continue
+        iss = issue_for(fk, issues)
+        if not iss:
+            attempt = True
+            reasons.append(f"new finding: {f['text']}")
+            continue
+        mapping[f["text"]] = iss["number"]
+        if f"{fk}{vk}" not in markers(thread_text(iss["number"], iss.get("body")), "seen"):
+            attempt = True
+            reasons.append(f"issue #{iss['number']} has not seen these versions yet")
+        elif (n := retry_asked(fk, iss)):
+            attempt = True
+            reasons.append(f"fix PR #{n} was closed after issue #{iss['number']}'s last update: trying again")
+        else:
+            reasons.append(f"issue #{iss['number']} already covers it with these versions")
+    if args.issues_out:
+        json.dump(mapping, open(args.issues_out, "w"), indent=2)
+    summary(f"Fix attempt: {'yes' if attempt else 'no'}\n" + "\n".join(f"- {r}" for r in reasons))
+    print("yes" if attempt else "no")  # last line: the workflow reads it
+    return 0
+
+
+def why_text(final: dict, pr: dict | None, left: list[dict], pr_status) -> str:
+    outcome = os.environ.get("CLAUDE_OUTCOME", "")
+    notes_path = os.environ.get("ATTEMPT_NOTES", "")
+    notes = open(notes_path).read().strip() if notes_path and os.path.exists(notes_path) else ""
+    if final["status"] in ("yellow", "orange"):
+        why = (f"Fix PR #{pr['number']} clears every finding in the check on its branch and is ready to merge."
+               if final["status"] == "yellow" else
+               f"Fix PR #{pr['number']} clears every finding in the check on its branch, but it needs a test on a "
+               f"physical robot before you merge it (it changes the app's protocol code, or is labelled `{ROBOT_LABEL}`).")
+    elif pr:
+        left_txt = "".join(f"\n- **{f['level']}**: {f['text']}" for f in left) if pr_status else ""
+        why = (f"Fix PR #{pr['number']} is open, but it does not clear every finding: on its branch "
+               f"`check.py --daily` still reports these:{left_txt or ' (the branch could not be checked)'}")
+    elif os.environ.get("ATTEMPT_DECISION") == "no":
+        why = ("No new fix attempt today: this issue already covers the finding with these versions. Close a fix PR "
+               "to ask for another try, or wait for a new release, and the next run tries again.")
+    elif outcome in ("", "skipped"):
+        why = ("No fix was attempted: the Claude Code step is not set up. Add an `ANTHROPIC_API_KEY` or "
+               "`CLAUDE_CODE_OAUTH_TOKEN` repository secret, or run `/install-github-app` in Claude Code.")
+    elif outcome == "failure":
+        why = "The Claude Code fix step failed to run to the end. See the workflow run log."
+    elif not notes:
+        why = ("The Claude Code step ran but left no attempt notes, so no fix was attempted. The action skips itself "
+               "when the workflow file differs from the one on the default branch; see the workflow run's annotations.")
+    else:
+        why = "Claude Code attempted a fix, but no attempt passed the tests and the check, so no PR was opened."
+    if notes:
+        why += "\n\n<details><summary>What was attempted</summary>\n\n" + notes[:6000] + "\n\n</details>"
+    return why
+
+
+def issue_body(status: dict, f: dict, why: str, fp: str, previous: int | None = None) -> str:
+    lines = []
+    if previous:
+        lines += [f"**This finding is back.** It was tracked in #{previous}, which was closed.", ""]
+    lines += [status.get("report_md", ""), "", "### Finding", "", f"**{f['level']}**: {f['text']}", "",
+              "### Fix attempt", "", why, "",
               "### What a person needs to do", "",
-              "Check each finding against `tools/protocol-watch/FIXING.md`. For a protocol change, capture the "
-              "official Driver Station on the new version and compare with the README's protocol tables, then "
-              "confirm on a robot.", "",
-              f"[Workflow run]({RUN_URL})", "", f"<!-- protocol-watch:fp={fp} -->",
-              f"<!-- protocol-watch:problem={problem_key(status)} -->"]
+              "Check the finding against `tools/protocol-watch/FIXING.md`. For a protocol change, capture the official "
+              "Driver Station on the new version and compare with the README's protocol tables, then confirm on a robot.",
+              "", f"[Workflow run]({RUN_URL})", "",
+              f"<!-- protocol-watch:finding={finding_key(f)} -->",
+              f"<!-- protocol-watch:seen={finding_key(f)}{versions_key(status)} -->",
+              f"<!-- protocol-watch:fp={fp} -->"]
     return "\n".join(lines)
+
+
+def tag_issue(issue: dict, labels: list[str], milestone: int | None) -> None:
+    have = {l["name"] for l in issue.get("labels", [])}
+    missing = [l for l in labels if l not in have]
+    if missing:
+        gh("POST", f"/issues/{issue['number']}/labels", {"labels": missing})
+    if milestone and not (issue.get("milestone") or {}).get("number"):
+        gh("PATCH", f"/issues/{issue['number']}", {"milestone": milestone})
 
 
 def report(args) -> int:
     status = json.load(open(args.status))
     pr_status = json.load(open(args.pr_status)) if args.pr_status and os.path.exists(args.pr_status) else None
-    result = {"issue": None, "pr": None, "notes": []}
+    result = {"issue": None, "issues": [], "closed": [], "pr": None, "notes": []}
     final = dict(status)
     needs_fix = status["status"] != "green"
+    found = problems(status)
     left: list[dict] = []
 
     def set_color(color: str, headline: str) -> None:
@@ -185,77 +291,68 @@ def report(args) -> int:
         files = [f["filename"] for f in gh("GET", f"/pulls/{pr['number']}/files?per_page=100") or []]
         robot = ROBOT_LABEL in labels or any(f.startswith("ios/") for f in files)
         result["pr"]["needs_robot_test"] = robot
-        # Tie the PR to the problem it was opened for, so later runs open no second PR for it.
-        if needs_fix and not problem_markers(thread_text(pr["number"], pr.get("body"))):
+        # Tie the PR to the findings it was opened for, so later runs open no second PR or issue for them.
+        if found and not markers(thread_text(pr["number"], pr.get("body")), "finding"):
             gh("POST", f"/issues/{pr['number']}/comments",
-               {"body": "The daily protocol watch tracks this PR as the fix for the problem below. While it is open, "
-                        "the watch opens no other PR or issue for the same problem.\n\n" + status.get("report_md", "") +
-                        f"\n\n<!-- protocol-watch:problem={problem_key(status)} -->"})
+               {"body": "The daily protocol watch tracks this PR as the fix for these findings. While it is open, the "
+                        "watch opens no other PR or issue for them.\n\n" + "\n".join(f"- {f['text']}" for f in found) +
+                        "\n\n" + status.get("report_md", "") + "\n\n" +
+                        "\n".join(f"<!-- protocol-watch:finding={finding_key(f)} -->" for f in found)})
         if needs_fix and pr_status and not left:
-            if robot:
-                set_color("orange", f"Fix PR #{pr['number']} needs a robot test")
-            else:
-                set_color("yellow", f"Fix PR #{pr['number']} is ready to merge")
+            set_color("orange" if robot else "yellow",
+                      f"Fix PR #{pr['number']} needs a robot test" if robot else f"Fix PR #{pr['number']} is ready to merge")
+    if needs_fix and final["status"] not in ("yellow", "orange"):
+        set_color("red", f"Fix PR #{pr['number']} does not fix it yet" if pr else "Fether needs a fix, no fix PR yet")
 
-    if needs_fix:
-        if final["status"] not in ("yellow", "orange"):
-            set_color("red", f"Fix PR #{pr['number']} does not fix it yet" if pr else "Fether needs a fix, no fix PR yet")
-
-    outcome = os.environ.get("CLAUDE_OUTCOME", "")
-    notes_path = os.environ.get("ATTEMPT_NOTES", "")
-    notes = open(notes_path).read().strip() if notes_path and os.path.exists(notes_path) else ""
-    issue = open_issue()
-    if final["status"] in ("yellow", "orange"):
-        why = (f"Fix PR #{pr['number']} clears every finding in the check on its branch and is ready to merge."
-               if final["status"] == "yellow" else
-               f"Fix PR #{pr['number']} clears every finding in the check on its branch, but it needs a test on a "
-               f"physical robot before you merge it (it changes the app's protocol code, or is labelled `{ROBOT_LABEL}`).")
-    elif pr:
-        left_txt = "".join(f"\n- **{f['level']}**: {f['text']}" for f in left) if pr_status else ""
-        why = (f"Fix PR #{pr['number']} is open, but it does not clear every finding: on its branch "
-               f"`check.py --daily` still reports these:{left_txt or ' (the branch could not be checked)'}")
-    elif os.environ.get("ATTEMPT_DECISION") == "no":
-        why = ("No new fix attempt today: an open issue or fix PR already covers this problem. Close or merge it, "
-               "or wait for the findings or versions to change, and the next run tries again.")
-    elif outcome in ("", "skipped"):
-        why = ("No fix was attempted: the Claude Code step is not set up. Add an `ANTHROPIC_API_KEY` or "
-               "`CLAUDE_CODE_OAUTH_TOKEN` repository secret, or run `/install-github-app` in Claude Code.")
-    elif outcome == "failure":
-        why = "The Claude Code fix step failed to run to the end. See the workflow run log."
-    elif not notes:
-        why = ("The Claude Code step ran but left no attempt notes, so no fix was attempted. The action skips itself "
-               "when the workflow file differs from the one on the default branch; see the workflow run's annotations.")
-    else:
-        why = "Claude Code attempted a fix, but no attempt passed the tests and the check, so no PR was opened."
-    if notes:
-        why += "\n\n<details><summary>What was attempted</summary>\n\n" + notes[:6000] + "\n\n</details>"
+    why = why_text(final, pr, left, pr_status)
     prs = result.get("pr") or {}
     pr_state = [prs.get("number"), prs.get("findings_left"), prs.get("needs_robot_test"), final["status"]] if prs else None
-    fp = fingerprint(status, pr_state)
-
-    if final["status"] == "red":
-        # No fix PR clears it: open the issue, or comment on the open one when something changed.
+    vk = versions_key(status)
+    open_issues, closed_issues = watch_issues("open"), None
+    if found:
         ensure_label()
-        if not issue:
-            issue = gh("POST", "/issues", {"title": f"Protocol watch: {final['headline'][:80]}",
-                                           "body": issue_body(status, why, fp), "labels": [LABEL]})
-            summary(f"Opened issue #{issue['number']}: {issue['html_url']}")
-    if issue and final["status"] != "green":
-        seen = issue.get("body") or ""
-        for c in gh("GET", f"/issues/{issue['number']}/comments?per_page=100") or []:
-            seen += c.get("body") or ""
-        if f"protocol-watch:fp={fp}" not in seen:
-            gh("POST", f"/issues/{issue['number']}/comments",
-               {"body": f"Status: **{final['status']}**. The findings, versions or fix PR changed.\n\n" + issue_body(status, why, fp)})
-            summary(f"Updated issue #{issue['number']}")
-        result["issue"] = {"number": issue["number"], "url": issue["html_url"], "title": issue["title"]}
-    elif issue and final["status"] == "green":
-        gh("POST", f"/issues/{issue['number']}/comments",
-           {"body": f"The daily check now passes on `main`: Fether works with the current versions.\n\n"
-                    f"{status.get('report_md', '')}\n\n[Workflow run]({RUN_URL})"})
-        gh("PATCH", f"/issues/{issue['number']}", {"state": "closed", "state_reason": "completed"})
-        summary(f"Closed issue #{issue['number']}: the check passes")
-
+        vlabels, milestone = version_labels(status), season_milestone(status)
+    for f in found:
+        fk = finding_key(f)
+        fp = h12([fk, vk, pr_state])
+        iss = issue_for(fk, open_issues)
+        if not iss and final["status"] == "red" and not pr_covers(pr, fk):
+            # A new finding, or a fixed one that came back: one new issue for it.
+            closed_issues = closed_issues if closed_issues is not None else watch_issues("closed")
+            prev = issue_for(fk, closed_issues)
+            ym = year_major(status.get("latest", {}).get("systemcore_beta", ""))
+            iss = gh("POST", "/issues", {"title": f"Protocol watch{f' ({ym})' if ym else ''}: {f['text']}"[:120],
+                                         "body": issue_body(status, f, why, fp, prev["number"] if prev else None),
+                                         "labels": [LABEL] + vlabels, **({"milestone": milestone} if milestone else {})})
+            _threads[iss["number"]] = iss.get("body") or ""
+            open_issues.append(iss)
+            summary(f"Opened issue #{iss['number']}" + (f" (back from #{prev['number']})" if prev else "") + f": {f['text']}")
+        elif iss:
+            text = thread_text(iss["number"], iss.get("body"))
+            if f"{fk}{vk}" not in markers(text, "seen"):
+                gh("POST", f"/issues/{iss['number']}/comments",
+                   {"body": "**Still present** with the versions below.\n\n" + issue_body(status, f, why, fp)})
+                summary(f"Issue #{iss['number']}: still present in these versions")
+            elif f"protocol-watch:fp={fp}" not in text:
+                gh("POST", f"/issues/{iss['number']}/comments",
+                   {"body": f"Status: **{final['status']}**. The fix PR changed.\n\n" + issue_body(status, f, why, fp)})
+                summary(f"Issue #{iss['number']}: fix PR changed")
+            tag_issue(iss, [LABEL] + vlabels, milestone)
+        if iss:
+            result["issues"].append({"number": iss["number"], "url": iss["html_url"], "title": iss["title"]})
+    # Close the issues of findings no longer seen, but only after a check that ran fully.
+    if not any(f["level"] == "error" for f in status.get("findings", [])):
+        current = {finding_key(f) for f in found}
+        for it in open_issues:
+            marks = markers(thread_text(it["number"], it.get("body")), "finding")
+            if marks and not (marks & current):
+                gh("POST", f"/issues/{it['number']}/comments",
+                   {"body": "**No longer seen**: the daily check on `main` no longer reports this finding with the "
+                            f"versions below.\n\n{status.get('report_md', '')}\n\n[Workflow run]({RUN_URL})"})
+                gh("PATCH", f"/issues/{it['number']}", {"state": "closed", "state_reason": "completed"})
+                result["closed"].append(it["number"])
+                summary(f"Closed issue #{it['number']}: no longer seen")
+    result["issue"] = result["issues"][0] if result["issues"] else None
     final["github"] = result
     json.dump(final, open(args.out, "w"), indent=2)
     summary(f"Status: **{final['status']}**, {final['headline']}")
@@ -333,6 +430,7 @@ def main() -> int:
     t.add_argument("--status", required=True)
     a = sub.add_parser("should-attempt")
     a.add_argument("--status", required=True)
+    a.add_argument("--issues-out")
     args = ap.parse_args()
     return {"report": report, "find-pr": find_pr, "test": test, "should-attempt": should_attempt}[args.cmd](args)
 

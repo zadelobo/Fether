@@ -23,9 +23,25 @@ The check sorts its findings into levels. Only these three need a fix:
 
 Everything else is `info`: context for a person, such as new versions, changelog lines that mention the Driver Station, the version mismatch between the image and the newest public Driver Station, and header or API version changes that did not change what the test sees. Info never needs a fix and never changes the color.
 
-## One PR or issue per problem
+## One issue per problem
 
-A problem is the set of findings that need a fix together with the versions tested. Each issue and fix PR is marked with that problem's key. While an issue or fix PR for a problem is still open (you have not closed or merged it yet), the run makes **no new fix attempt and opens no new PR or issue** for the same problem. The issue only gets a comment when something about it changes. A new attempt happens when the findings or versions change, after you close or merge the open one, or after you close a fix PR for the problem (closing a fix PR asks for another try, even while its issue stays open). An open fix PR with no marker counts as the same problem.
+A problem is one finding that needs a fix (for example "New daemon message during the test: Unknown Tag 254"), whatever release it is seen in. Each issue and fix PR is marked with the findings it tracks.
+
+| What the newest releases do | What happens on GitHub |
+| --- | --- |
+| A new finding appears | One new issue for it, titled `Protocol watch (2027.1): <finding>` |
+| A finding is still there in a new release | A "Still present" comment on its issue, with the new version table, and the new version labels |
+| A finding is still there, same versions | Nothing. No new fix attempt, PR or issue |
+| A finding is gone, after a check that ran fully | Its issue is closed with a "No longer seen" comment (or by its fix PR's "Fixes #N") |
+| A fixed finding comes back | A new issue that links to the old, closed one |
+
+A fix is attempted for a finding that has no open issue yet, whose issue has not seen today's versions (a new release), or whose fix PR you closed (not merged) after the issue's last update, which asks for another try. A finding that an open fix PR covers gets no new attempt; an open fix PR with no finding marker counts as covering every finding.
+
+Labels and milestones:
+
+- Every issue and fix PR has `protocol-watch`. Issues also get version labels for the releases they were seen in, such as `systemcore-2027.1` and `ds-2027.0`, so you can filter by release
+- Issues go in the milestone of their season, such as `2027 season`
+- `needs-robot-test` marks a fix PR that only a physical robot can confirm
 
 ## Always attempt
 
@@ -59,13 +75,9 @@ These hold even while attempting a fix, because without them a check could pass 
 
 ## Every issue
 
-Opened when the status is red: a fix is needed and no fix PR clears it (no attempt passed, the Claude Code step is not set up, GitHub refused the push, or the check could not run). While a fix PR is yellow or orange, the open issue gets a comment pointing to it and stays open until a run on `main` is green.
-
-- Label `protocol-watch` (create it if missing, color `fbca04`). Title: `Protocol watch: ` and the headline, such as `Protocol watch: Fether needs a fix, no fix PR yet`
-- One open issue at a time. If an open issue has the label, do not open another: add a comment only when the findings or the versions changed since its last report, with the same parts as below
-- The body: the `report_md` block from `status.json`; the findings that need a fix, word for word; what was attempted and why it did not pass (from the attempt notes the fix step writes), or that no attempt ran and why; and what a person needs to do (for example, capture the official Driver Station on the new version and compare with the README's protocol tables)
-- Close no issue yourself, unless a later run is green with the same versions: then comment that the check now passes and close it
-- When a fix PR covers the problem of an open issue, write `Fixes #N` in the PR body
+- Opened only while the status is red for its finding: no fix PR covers or clears it. While a fix PR is yellow or orange, the issue gets one comment pointing to it
+- The body: the `report_md` block from `status.json` (versions tested, with links); the finding, word for word; what was attempted and why it did not pass, or why no attempt ran; and what a person needs to do
+- Fix PRs write `Fixes #N` for each finding's issue (the workflow gives the fix step the map in `issues.json`), so merging the fix closes the issue
 
 ## Test run
 

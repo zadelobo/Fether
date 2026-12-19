@@ -85,7 +85,7 @@ jobs:
         # No second PR or issue for a problem that an open one already covers.
         id: attempt
         if: env.TEST_MODE != 'true' && steps.status.outputs.status == 'red'
-        run: echo "attempt=$(python3 "$RUNNER_TEMP/pw-tools/github_report.py" should-attempt --status "$RUNNER_TEMP/status.json" | tail -1)" >> "$GITHUB_OUTPUT"
+        run: echo "attempt=$(python3 "$RUNNER_TEMP/pw-tools/github_report.py" should-attempt --status "$RUNNER_TEMP/status.json" --issues-out "$RUNNER_TEMP/issues.json" | tail -1)" >> "$GITHUB_OUTPUT"
 
       - name: Robot library files for the fix step
         if: env.TEST_MODE != 'true' && steps.attempt.outputs.attempt == 'yes'
@@ -114,10 +114,12 @@ jobs:
             branch starts with protocol-watch/). After the change, run `swift test` in
             ios/Packages/FetherCore and
             `python3 tools/protocol-watch/check.py --daily --out /tmp/after.json`. If both show no red
-            finding and the targeted findings are gone (or a docs change describes them accurately),
+            finding and the targeted findings are gone (a docs-only change never counts as a fix),
             push and open a draft PR into main with `gh pr create --draft`. The PR body starts with the
             report_md block from status.json, then the evidence, what changed, what is inferred, and
-            what still needs a robot test. If the change can only be confirmed on a physical robot
+            what still needs a robot test. ${{ runner.temp }}/issues.json maps each finding to its open
+            issue: add a line "Fixes #N" to the PR body for each finding the PR fixes.
+            If the change can only be confirmed on a physical robot
             (any change under ios/, or anything inferred), add the label needs-robot-test
             (`gh label create needs-robot-test --color d93f0b` if it is missing, then `gh pr edit --add-label`).
             Whatever happens, write ${{ runner.temp }}/attempt.md: for each finding, what you tried,
