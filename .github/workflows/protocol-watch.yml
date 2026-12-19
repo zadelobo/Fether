@@ -6,7 +6,7 @@
 # - Orange or red: if an ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN secret is set, Claude Code
 #   tries a fix as tools/protocol-watch/FIXING.md allows and opens a draft PR. Without one, or when
 #   nothing may be fixed, it opens (or updates) one issue labelled protocol-watch.
-# - An open fix PR whose branch passes the check turns the status yellow.
+# - An open fix PR whose branch clears every red and orange finding, and needs no robot test, turns the status yellow.
 # - The final status goes to the branch protocol-watch-status, which the iPhone widget reads.
 # Run by hand with "Run workflow"; tick "test" to open and close a test PR and issue.
 name: Protocol watch
@@ -46,6 +46,10 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || 'main' }}
           fetch-depth: 0
 
+      - name: Keep a copy of the tools
+        # The fix step may switch the checkout to a fix branch with older tools; later steps use this copy.
+        run: cp -r tools/protocol-watch "$RUNNER_TEMP/pw-tools"
+
       - name: Swift toolchain cache
         uses: actions/cache@v4
         with:
@@ -83,6 +87,8 @@ jobs:
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Runs started from a Claude Code session are triggered by the claude bot.
+          allowed_bots: claude
           prompt: |
             REPO: ${{ github.repository }}
             The daily protocol watch for the Fether app came back ${{ steps.status.outputs.status }}.
@@ -97,18 +103,20 @@ jobs:
             finding and the targeted findings are gone (or a docs change describes them accurately),
             push and open a draft PR into main with `gh pr create --draft`. The PR body starts with the
             report_md block from status.json, then the evidence, what changed, what is inferred, and
-            what still needs a robot test.
+            what still needs a robot test. If the change can only be confirmed on a physical robot
+            (any change under ios/, or anything inferred), add the label needs-robot-test
+            (`gh label create needs-robot-test --color d93f0b` if it is missing, then `gh pr edit --add-label`).
             Whatever happens, write ${{ runner.temp }}/attempt.md: for each finding, what you tried,
             the result of the tests and check, and why it passed or did not. Keep it under 60 lines.
             Never merge, never touch main or other branches.
           claude_args: |
             --max-turns 60
-            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git:*),Bash(gh pr:*),Bash(swift:*),Bash(python3:*),Bash(cat:*),Bash(ls:*),Bash(date:*)"
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git:*),Bash(gh pr:*),Bash(gh label:*),Bash(swift:*),Bash(python3:*),Bash(cat:*),Bash(ls:*),Bash(date:*)"
 
       - name: Check the fix PR branch
         if: env.TEST_MODE != 'true' && (steps.status.outputs.status == 'orange' || steps.status.outputs.status == 'red')
         run: |
-          BR=$(python3 tools/protocol-watch/github_report.py find-pr)
+          BR=$(python3 "$RUNNER_TEMP/pw-tools/github_report.py" find-pr)
           if [ -n "$BR" ]; then
             git fetch -q origin "$BR" && git worktree add -q "$RUNNER_TEMP/prb" FETCH_HEAD
             python3 "$RUNNER_TEMP/prb/tools/protocol-watch/check.py" --daily $STATE --out "$RUNNER_TEMP/pr-status.json" || true
@@ -119,7 +127,7 @@ jobs:
         env:
           CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
           ATTEMPT_NOTES: ${{ runner.temp }}/attempt.md
-        run: python3 tools/protocol-watch/github_report.py report --status "$RUNNER_TEMP/status.json" --pr-status "$RUNNER_TEMP/pr-status.json" --out "$RUNNER_TEMP/final.json"
+        run: python3 "$RUNNER_TEMP/pw-tools/github_report.py" report --status "$RUNNER_TEMP/status.json" --pr-status "$RUNNER_TEMP/pr-status.json" --out "$RUNNER_TEMP/final.json"
 
       - name: Publish status for the widget
         if: env.TEST_MODE != 'true'
