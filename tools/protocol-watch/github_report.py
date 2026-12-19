@@ -29,6 +29,7 @@ import urllib.request
 REPO = os.environ.get("GITHUB_REPOSITORY", "zadelobo/Fether")
 API = f"https://api.github.com/repos/{REPO}"
 LABEL = "protocol-watch"
+ROBOT_LABEL = "needs-robot-test"
 RUN_URL = (f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{REPO}/actions/runs/"
            f"{os.environ.get('GITHUB_RUN_ID', '')}")
 
@@ -110,7 +111,16 @@ def report(args) -> int:
     pr = open_fix_pr()
     if pr:
         result["pr"] = {"number": pr["number"], "url": pr["html_url"], "title": pr["title"], "branch": pr["head"]["ref"]}
-        if pr_status and status["status"] in ("orange", "red") and not any(f["level"] == "red" for f in pr_status.get("findings", [])):
+        # Yellow only when the fix clears everything: on the PR's branch the check finds no red or orange.
+        left = [f for f in (pr_status or {}).get("findings", []) if f["level"] in ("red", "orange")]
+        result["pr"]["findings_left"] = len(left) if pr_status else None
+        # ...and only when it needs no test on a physical robot: no needs-robot-test label, and no change to
+        # the app or its protocol code (anything under ios/), which only a robot can confirm.
+        labels = [l["name"] for l in pr.get("labels", [])]
+        files = [f["filename"] for f in gh("GET", f"/pulls/{pr['number']}/files?per_page=100") or []]
+        robot = ROBOT_LABEL in labels or any(f.startswith("ios/") for f in files)
+        result["pr"]["needs_robot_test"] = robot
+        if pr_status and status["status"] in ("orange", "red") and not left and not robot:
             final["status"] = "yellow"
             final["headline"] = f"Fix PR #{pr['number']} is ready to merge"
             if final.get("history"):
@@ -122,8 +132,14 @@ def report(args) -> int:
         outcome = os.environ.get("CLAUDE_OUTCOME", "")
         notes_path = os.environ.get("ATTEMPT_NOTES", "")
         notes = open(notes_path).read().strip() if notes_path and os.path.exists(notes_path) else ""
-        if pr:
-            why = f"Fix PR #{pr['number']} is open, but `check.py --daily` on its branch still shows a red finding."
+        if pr and result["pr"].get("needs_robot_test") and not left:
+            why = (f"Fix PR #{pr['number']} clears every finding in the simulated check, but it needs a test on a "
+                   "physical robot before it can be trusted (it changes the app's protocol code, or is labelled "
+                   f"`{ROBOT_LABEL}`). Test it on a robot, then merge.")
+        elif pr:
+            left_txt = "".join(f"\n- **{f['level']}**: {f['text']}" for f in left) if pr_status else ""
+            why = (f"Fix PR #{pr['number']} is open, but it does not clear every finding: on its branch "
+                   f"`check.py --daily` still reports these:{left_txt or ' (the branch could not be checked)'}")
         elif outcome in ("", "skipped"):
             why = ("No fix was attempted: the Claude Code step is not set up. Add an `ANTHROPIC_API_KEY` or "
                    "`CLAUDE_CODE_OAUTH_TOKEN` repository secret, or run `/install-github-app` in Claude Code.")

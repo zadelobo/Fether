@@ -20,14 +20,14 @@ The Systemcore's Driver Station server lives in `MrcCommDaemon`, and the same se
 | --- | --- |
 | green | Nothing new, or new releases decode Fether exactly as the verified version did. The new versions become the verified ones |
 | orange | Something new that may matter: a DS-related changelog line, a new daemon message, a changed decode header or op-mode field, a slower watchdog, an image/DS version mismatch, or a check that could not run. Verified versions stay until someone reviews |
-| yellow (widget only) | The daily run fixed the problem in an open draft PR, and the check passes on that PR's branch. Merge it to go green |
+| yellow (widget only) | The daily run fixed the problem in an open draft PR: on that PR's branch the check finds no red or orange, and the fix needs no test on a physical robot. Merge it to go green |
 | red | The new daemon decodes Fether differently or not at all: rejected packets, no enable, a joystick step that differs, missing console, no watchdog cut-off |
 
 Orange and red persist across runs until the verified versions are moved forward (pass the new state with `--state`, or update `baseline.json`).
 
 ## Daily run and fixes
 
-The workflow `.github/workflows/protocol-watch.yml` runs every morning on GitHub Actions (or by hand from the Actions tab; tick **test** to open and close a test PR and issue). It checks `main` with `check.py --daily`; when the result is orange or red, Claude Code always attempts a fix (see [FIXING.md](FIXING.md)) and opens a draft PR when it passes (needs an `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` repository secret), otherwise the workflow opens or updates one `protocol-watch` issue. An open fix PR that passes the check makes the status yellow. The final status is pushed to the branch `protocol-watch-status`, which the iPhone widget's daily task reads.
+The workflow `.github/workflows/protocol-watch.yml` runs every morning on GitHub Actions (or by hand from the Actions tab; tick **test** to open and close a test PR and issue). It checks `main` with `check.py --daily`; when the result is orange or red, Claude Code always attempts a fix (see [FIXING.md](FIXING.md)) and opens a draft PR when it passes (needs an `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` repository secret), otherwise the workflow opens or updates one `protocol-watch` issue. An open fix PR whose branch clears every red and orange finding, and that needs no robot test (no `needs-robot-test` label, no change under `ios/`), makes the status yellow. The final status is pushed to the branch `protocol-watch-status`, which the iPhone widget's daily task reads.
 
 
 The scheduled task runs `check.py --daily --state <widget data.json>` on a checkout of `main`, so the status follows the Fether code in the repository as well as upstream releases. When the result is orange or red it may open one draft PR for the kinds of problem listed in [FIXING.md](FIXING.md), and reports everything else on the widget.
