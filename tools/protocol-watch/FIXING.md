@@ -31,8 +31,9 @@ These hold even while attempting a fix, because without them a check could pass 
 - A **draft** PR from a branch named `protocol-watch/fix-YYYYMMDD` into `main`. If a PR whose branch starts with `protocol-watch/` is already open, push to that branch instead of opening another
 - Before pushing: `swift test` in `ios/Packages/FetherCore` passes and `check.py --daily` shows no red finding
 - The body starts with the `report_md` block from `status.json` (the versions tested, with links), then says what changed upstream, the evidence (the finding lines before and after, the daemon log lines), what was changed, what is inferred rather than proven, and what still needs a person (for an encoding change: a hardware test on a robot)
+- Add the label `needs-robot-test` (create it if missing, color `d93f0b`) when the change can only be confirmed on a physical robot: any change to the app or its protocol code under `ios/`, or anything inferred rather than proven. The workflow treats every change under `ios/` as needing one, label or not
 - No merge, no approval and no change to other branches
-- While such a PR is open and `check.py --daily` on its branch shows no red, the widget shows **yellow** ("Fix ready"). After you merge it, the next run tests `main` and the widget goes green if the fix holds
+- While such a PR is open and `check.py --daily` on its branch shows no red and no orange finding, and the PR needs no test on a physical robot (no `needs-robot-test` label and no change under `ios/`), the widget shows **yellow** ("Fix ready"). A PR that leaves any finding (a docs-only change, for example) keeps the status orange or red, and the issue stays open and lists what is left. After you merge it, the next run tests `main` and the widget goes green if the fix holds
 
 ## Every issue
 
