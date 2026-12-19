@@ -1,6 +1,7 @@
-// Fether protocol watch: a daily scheduled task checks new Driver Station, Systemcore and mrclib
-// releases against Fether's protocol and writes data.json. Green: fine. Yellow: fixed in a pull request
-// that is ready to merge. Orange: may be an issue. Red: an issue.
+// Fether protocol watch: a daily check of new Driver Station, Systemcore and mrclib releases against Fether's
+// protocol writes data.json. Green: up to date, works with the current versions. Yellow: a minor change, fixed in
+// a PR the check confirms. Orange: a major change, fixed in a PR that needs a physical robot test. Red: a change
+// for which no fix or PR could be made.
 const FULL = { maxWidth: "infinity", maxHeight: "infinity" };
 const system = ({ ground = { light: "#FFFFFF", dark: "#1F1F1F" }, well = { light: "#F4F4F4", dark: "#2C2C2C" }, ink = { light: "#1A1A1A", dark: "#EFEFEF" }, gray = { light: "#1A1A1AB3", dark: "#EFEFEFB3" }, accent = ink, muted = { light: "#1A1A1A9E", dark: "#EFEFEF8C" } } = {}) => {
   const t = (s, font, weight, o = {}) => Text(String(s), { font, weight, color: ink, lineLimit: 1, ...o });
@@ -10,8 +11,8 @@ const P = (light, dark) => ({ light, dark });
 const STATES = {
   green: { word: "All clear", lamp: "#34C759", ink: P("#1E7B34", "#34C759"), icon: "check" },
   yellow: { word: "Fix ready", lamp: "#FFCC00", ink: P("#7A5C00", "#FFD60A"), icon: "wrench" },
-  orange: { word: "Review", lamp: "#FF9500", ink: P("#A34A00", "#FF9F0A"), icon: "warning" },
-  red: { word: "Broken", lamp: "#FF3B30", ink: P("#C4231A", "#FF453A"), icon: "x" },
+  orange: { word: "Robot test", lamp: "#FF9500", ink: P("#A34A00", "#FF9F0A"), icon: "robot" },
+  red: { word: "No fix yet", lamp: "#FF3B30", ink: P("#C4231A", "#FF453A"), icon: "x" },
   none: { word: "Waiting", lamp: "#8E8E93", ink: P("#5A5A5F", "#AEAEB2"), icon: "clock" },
 };
 const PULLS = "https://github.com/zadelobo/Fether/pulls";
@@ -19,6 +20,7 @@ const { t, second, muted, well, root } = system({ accent: "#FF9500" });
 const DAY = 86400000, LEFT = { textAlign: "leading", maxWidth: "infinity", frameAlign: "leading" };
 const text = v => (typeof v === "string" ? v.trim() : "");
 const ST = s => STATES[s.status] || STATES.none;
+// Finding levels: red, a break or the check could not run; orange, a change Fether should follow; fix, the fix PR.
 const LEVELS = ["red", "orange", "fix"];
 const LETTERS = { g: "green", y: "yellow", o: "orange", r: "red" };
 
@@ -87,6 +89,8 @@ function count(n) { return n + (n === 1 ? " check" : " checks"); }
 function issues(s) {
   if (!s.status) return "First check soon";
   if (s.status === "yellow") return "PR ready to merge";
+  if (s.status === "orange") return "PR needs robot test";
+  if (s.status === "green") return "Works with latest";
   const n = s.findings.filter(f => f.level === "red" || f.level === "orange").length;
-  return n ? n + (s.status === "red" ? " issues" : " to review") : "No issues";
+  return n ? n + " to fix, no PR" : "No fix PR yet";
 }
