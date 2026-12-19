@@ -1,0 +1,183 @@
+{
+  "status": "red",
+  "headline": "Fether needs a fix, no fix PR yet",
+  "checked_at": "2026-12-19T16:04Z",
+  "latest": {
+    "ds": "v2027.1.0-beta",
+    "systemcore_beta": "limelightosr-2027.1.0-beta-release-271",
+    "systemcore_alpha": "limelightosr-2027.1.0-alpha-441",
+    "wpilib": "v2027.1-1.0-beta",
+    "mrclib": "2027.1.3"
+  },
+  "verified": {
+    "ds": "v2027.0.0-alpha-8",
+    "systemcore_beta": "limelightosr-2027.0.0-beta15-220",
+    "systemcore_alpha": "limelightosr-2027.0.0-alpha15-390",
+    "mrclib": "2027.1.0-alpha-1-119-gc10fca9"
+  },
+  "new": {
+    "ds": "v2027.1.0-beta",
+    "systemcore_beta": "limelightosr-2027.1.0-beta-release-271",
+    "systemcore_alpha": "limelightosr-2027.1.0-alpha-441",
+    "mrclib": "2027.1.3"
+  },
+  "findings": [
+    {
+      "level": "info",
+      "text": "New Driver Station: v2027.1.0-beta (verified: v2027.0.0-alpha-8)"
+    },
+    {
+      "level": "info",
+      "text": "New Systemcore image (official/beta hardware): limelightosr-2027.1.0-beta-release-271 (verified: limelightosr-2027.0.0-beta15-220)"
+    },
+    {
+      "level": "info",
+      "text": "New Systemcore image (alpha hardware): limelightosr-2027.1.0-alpha-441 (verified: limelightosr-2027.0.0-alpha15-390)"
+    },
+    {
+      "level": "info",
+      "text": "New mrclib (DS server library): 2027.1.3 (verified: 2027.1.0-alpha-1-119-gc10fca9)"
+    },
+    {
+      "level": "info",
+      "text": "Systemcore changelog mentions the DS link: 2027.1.0 for [Official Units and Beta Units], [Alpha Units]: Year.Major.Minor, Year.Major should match for image, WPILib and the DS"
+    },
+    {
+      "level": "info",
+      "text": "Systemcore changelog mentions the DS link: 2027.1.0 for [Official Units and Beta Units], [Alpha Units]: The NI DS is no longer supported."
+    },
+    {
+      "level": "info",
+      "text": "Tested Fether main at 78d43a3 Protocol watch: one issue per finding, with version "
+    },
+    {
+      "level": "info",
+      "text": "FetherCore tests pass (25 tests)"
+    },
+    {
+      "level": "change",
+      "text": "New daemon message during the test: Unknown Tag 254"
+    },
+    {
+      "level": "info",
+      "text": "mrclib API version 13 -> 17"
+    },
+    {
+      "level": "info",
+      "text": "mrclib robot-side headers changed: DsCommsControl.h"
+    }
+  ],
+  "conformance": {
+    "mrclib": "2027.1.3",
+    "api_version": 17,
+    "drop_cutoff_ms": 125,
+    "teleop_opmode": [
+      144115188075855872
+    ],
+    "supports_opmodes": true,
+    "daemon_notes": [
+      "N: UDP disconnect timeout in daemon",
+      "N: UDP disconnect timeout in daemon after N",
+      "N: Watchdog timeout in daemon after N",
+      "Unknown Tag 254"
+    ],
+    "hard": []
+  },
+  "links": {
+    "ds": {
+      "version": "v2027.1.0-beta",
+      "url": "https://github.com/wpilibsuite/FirstDriverStation-Public/releases/tag/v2027.1.0-beta"
+    },
+    "systemcore": {
+      "version": "limelightosr-2027.1.0-beta-release-271",
+      "url": "https://github.com/LimelightVision/systemcore-os-public/releases/tag/limelightosr-2027.1.0-beta-release-271"
+    },
+    "mrclib": {
+      "version": "2027.1.3",
+      "url": "https://frcmaven.wpi.edu/artifactory/development-2027/org/wpilib/mrclib/mrclib-cpp/2027.1.3/"
+    },
+    "ds_verified": {
+      "version": "v2027.0.0-alpha-8",
+      "url": "https://github.com/wpilibsuite/FirstDriverStation-Public/releases/tag/v2027.0.0-alpha-8"
+    },
+    "systemcore_verified": {
+      "version": "limelightosr-2027.0.0-beta15-220",
+      "url": "https://github.com/LimelightVision/systemcore-os-public/releases/tag/limelightosr-2027.0.0-beta15-220"
+    }
+  },
+  "report_md": "### Tested with\n\n| | Tested | Last verified |\n| --- | --- | --- |\n| Driver Station | [v2027.1.0-beta](https://github.com/wpilibsuite/FirstDriverStation-Public/releases/tag/v2027.1.0-beta) | [v2027.0.0-alpha-8](https://github.com/wpilibsuite/FirstDriverStation-Public/releases/tag/v2027.0.0-alpha-8) |\n| Systemcore image | [limelightosr-2027.1.0-beta-release-271](https://github.com/LimelightVision/systemcore-os-public/releases/tag/limelightosr-2027.1.0-beta-release-271) | [limelightosr-2027.0.0-beta15-220](https://github.com/LimelightVision/systemcore-os-public/releases/tag/limelightosr-2027.0.0-beta15-220) |\n| mrclib (simulated daemon) | [2027.1.3](https://frcmaven.wpi.edu/artifactory/development-2027/org/wpilib/mrclib/mrclib-cpp/2027.1.3/) | 2027.1.0-alpha-1-119-gc10fca9 |",
+  "history": [
+    {
+      "at": "2026-12-18T23:37Z",
+      "status": "orange",
+      "accepted": false
+    },
+    {
+      "at": "2026-12-19T00:23Z",
+      "status": "orange",
+      "accepted": false
+    },
+    {
+      "at": "2026-12-19T00:35Z",
+      "status": "yellow",
+      "accepted": false
+    },
+    {
+      "at": "2026-12-19T00:49Z",
+      "status": "yellow",
+      "accepted": false
+    },
+    {
+      "at": "2026-12-19T00:57Z",
+      "status": "orange",
+      "accepted": false
+    },
+    {
+      "at": "2026-12-19T01:07Z",
+      "status": "orange",
+      "accepted": false
+    },
+    {
+      "at": "2026-12-19T01:47Z",
+      "status": "yellow",
+      "accepted": false
+    },
+    {
+      "at": "2026-12-19T01:57Z",
+      "status": "red",
+      "accepted": false
+    },
+    {
+      "at": "2026-12-19T02:19Z",
+      "status": "red",
+      "accepted": false
+    },
+    {
+      "at": "2026-12-19T07:43Z",
+      "status": "red",
+      "accepted": false
+    },
+    {
+      "at": "2026-12-19T16:04Z",
+      "status": "red",
+      "accepted": false
+    }
+  ],
+  "github": {
+    "issue": {
+      "number": 13,
+      "url": "https://github.com/zadelobo/Fether/issues/13",
+      "title": "Protocol watch (2027.1): New daemon message during the test: Unknown Tag 254"
+    },
+    "issues": [
+      {
+        "number": 13,
+        "url": "https://github.com/zadelobo/Fether/issues/13",
+        "title": "Protocol watch (2027.1): New daemon message during the test: Unknown Tag 254"
+      }
+    ],
+    "closed": [],
+    "pr": null,
+    "notes": []
+  }
+}
