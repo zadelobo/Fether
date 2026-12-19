@@ -459,12 +459,15 @@ def main() -> int:
     findings: list[dict] = []
     status = "green"
 
+    # Finding levels: "break" (Fether no longer works with the new release), "change" (the new release behaves
+    # differently in the test and Fether should follow), "error" (the check itself could not run), "info" (context
+    # only). Any break, change or error means a fix is needed: the check alone reports red, and the workflow turns
+    # that yellow or orange once a fix PR clears it (see FIXING.md).
     def find(level: str, text: str) -> None:
         nonlocal status
         findings.append({"level": level, "text": text})
-        order = {"green": 0, "orange": 1, "red": 2}
-        if level in order and order[level] > order[status]:
-            status = level
+        if level in ("break", "change", "error"):
+            status = "red"
 
     latest: dict[str, str] = {}
     try:
@@ -480,7 +483,7 @@ def main() -> int:
         versions = mrclib_versions()
         latest["mrclib"] = args.mrclib or latest_mrclib_release(versions)
     except Exception as e:
-        find("orange", f"Could not read the latest release versions: {e}")
+        find("error", f"Could not read the latest release versions: {e}")
 
     labels = {"ds": "Driver Station", "systemcore_beta": "Systemcore image (official/beta hardware)",
               "systemcore_alpha": "Systemcore image (alpha hardware)", "mrclib": "mrclib (DS server library)"}
@@ -491,12 +494,12 @@ def main() -> int:
     if "systemcore_beta" in new:
         try:
             for line in systemcore_changelog_since(verified["systemcore_beta"]):
-                find("orange", f"Systemcore changelog mentions the DS link: {line}")
+                findings.append({"level": "info", "text": f"Systemcore changelog mentions the DS link: {line}"})
         except Exception as e:
-            find("orange", f"Could not read the Systemcore changelog: {e}")
+            findings.append({"level": "info", "text": f"Could not read the Systemcore changelog: {e}"})
     if latest.get("ds") and latest.get("systemcore_beta") and year_major(latest["ds"]) != year_major(latest["systemcore_beta"]):
-        find("orange", f"Version mismatch: Systemcore {year_major(latest['systemcore_beta'])} says image, WPILib and DS "
-                       f"Year.Major must match, but the newest public Driver Station is {latest['ds']}")
+        findings.append({"level": "info", "text": f"Version mismatch: Systemcore {year_major(latest['systemcore_beta'])} says image, WPILib and DS "
+                       f"Year.Major must match, but the newest public Driver Station is {latest['ds']}"})
 
     result = {}
     if args.daily:
@@ -510,11 +513,11 @@ def main() -> int:
             m = re.findall(r"Executed (\d+) tests?, with (\d+) failures?", p.stdout)
             if p.returncode != 0:
                 fails = re.findall(r"error: (.*)", p.stdout + p.stderr)[:3]
-                find("red", "Fether's own FetherCore tests fail: " + ("; ".join(fails) or (p.stdout + p.stderr)[-300:]))
+                find("break", "Fether's own FetherCore tests fail: " + ("; ".join(fails) or (p.stdout + p.stderr)[-300:]))
             elif m:
                 findings.append({"level": "info", "text": f"FetherCore tests pass ({m[-1][0]} tests)"})
         except Exception as e:
-            find("orange", f"FetherCore tests could not run: {e}")
+            find("error", f"FetherCore tests could not run: {e}")
 
     if new or args.force or args.record_trace:
         try:
@@ -528,7 +531,7 @@ def main() -> int:
             result["api_version"] = api_version(d)
             result["headers"] = header_digest(d)
             for h in result["hard"]:
-                find("red", h)
+                find("break", h)
             if args.record_trace:
                 (HERE / "expected_trace.json").write_text(json.dumps({
                     "mrclib": v, "api_version": result["api_version"], "headers": result["headers"],
@@ -542,13 +545,13 @@ def main() -> int:
                                 min(len(result["trace"]), len(expected["trace"])))
                     got = result["trace"][diff] if diff < len(result["trace"]) else "(nothing)"
                     want = expected["trace"][diff] if diff < len(expected["trace"]) else "(nothing)"
-                    find("red", f"Joystick decode differs from the verified version at step {diff}: "
+                    find("break", f"Joystick decode differs from the verified version at step {diff}: "
                                 f"got {got}, expected {want}")
                 if result["descriptor"] != expected["descriptor"]:
-                    find("red", f"Joystick descriptor decodes differently: {result['descriptor']} "
+                    find("break", f"Joystick descriptor decodes differently: {result['descriptor']} "
                                 f"(verified: {expected['descriptor']})")
                 for n in sorted(set(result["daemon_notes"]) - set(expected["daemon_notes"])):
-                    find("orange", f"New daemon message during the test: {n}")
+                    find("change", f"New daemon message during the test: {n}")
                 for n in sorted(set(expected["daemon_notes"]) - set(result["daemon_notes"])):
                     findings.append({"level": "info", "text": f"Daemon no longer logs: {n}"})
                 if result["api_version"] != expected["api_version"]:
@@ -558,26 +561,23 @@ def main() -> int:
                 # others are the robot program's side (op-mode lists, console).
                 wire = [h for h in changed if h.startswith("DsComms.")]
                 if wire:
-                    find("orange", "mrclib headers for decoded DS data changed: " + ", ".join(wire))
+                    findings.append({"level": "info", "text": "mrclib headers for decoded DS data changed: " + ", ".join(wire)})
                 if set(changed) - set(wire):
                     findings.append({"level": "info", "text": "mrclib robot-side headers changed: "
                                      + ", ".join(sorted(set(changed) - set(wire)))})
                 if result["teleop_opmode"] != expected["teleop_opmode"] or result["supports_opmodes"] != expected["supports_opmodes"]:
-                    find("orange", f"Op-mode handling changed: opmode {result['teleop_opmode']} "
+                    find("change", f"Op-mode handling changed: opmode {result['teleop_opmode']} "
                                    f"(verified {expected['teleop_opmode']}), supports_opmodes {result['supports_opmodes']}")
                 c, e = result["drop_cutoff_ms"], expected["drop_cutoff_ms"]
                 if c is None:
-                    find("orange", "The daemon no longer logs its watchdog cut-off; motor cut-off timing unverified")
+                    find("change", "The daemon no longer logs its watchdog cut-off; motor cut-off timing unverified")
                 elif e is not None and c > e + 50:
-                    find("orange", f"Daemon watchdog cut the motors {c} ms after the last packet (verified {e} ms)")
+                    find("change", f"Daemon watchdog cut the motors {c} ms after the last packet (verified {e} ms)")
         except Exception as e:
-            find("orange", f"Conformance test could not run: {e}")
+            find("error", f"Conformance test could not run: {e}")
 
-    headline = {
-        "green": "Fether's protocol matches the latest releases",
-        "orange": "A new release may affect Fether: review",
-        "red": "A new release breaks Fether's protocol",
-    }[status]
+    headline = ("Fether works with the latest releases" if status == "green"
+                else "Fether needs a fix for the latest release")
     if status == "green" and not new:
         headline = "No new Driver Station or Systemcore release"
     out = {

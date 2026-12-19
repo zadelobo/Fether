@@ -16,21 +16,20 @@ The Systemcore's Driver Station server lives in `MrcCommDaemon`, and the same se
 
 ## Verdict
 
-| Status | Meaning |
-| --- | --- |
-| green | Nothing new, or new releases decode Fether exactly as the verified version did. The new versions become the verified ones |
-| orange | Something new that may matter: a DS-related changelog line, a new daemon message, a changed decode header or op-mode field, a slower watchdog, an image/DS version mismatch, or a check that could not run. Verified versions stay until someone reviews |
-| yellow (widget only) | The daily run fixed the problem in an open draft PR: on that PR's branch the check finds no red or orange, and the fix needs no test on a physical robot. Merge it to go green |
-| red | The new daemon decodes Fether differently or not at all: rejected packets, no enable, a joystick step that differs, missing console, no watchdog cut-off |
+`check.py` decides whether Fether needs a fix: **green** when it finds nothing at level `break`, `change` or `error`, **red** when it does. The workflow then sets the final color from the fix PR:
 
-Orange and red persist across runs until the verified versions are moved forward (pass the new state with `--state`, or update `baseline.json`).
+| Color | Meaning |
+| --- | --- |
+| green | Up to date: Fether works with the current versions. New versions become the verified ones |
+| yellow | A minor change, confirmed by the check: a fix PR is open, the check on its branch finds nothing left to fix, and it needs no physical robot test. Merge it to go green |
+| orange | A major change: a fix PR is open and the check on its branch finds nothing left to fix, but it needs a physical robot test before you approve it (labelled `needs-robot-test`, or it changes anything under `ios/`) |
+| red | A fix is needed and no PR clears it, for any reason. An issue is opened |
+
+Finding levels, the colors and what the fix step may do are in [FIXING.md](FIXING.md). Changelog lines that mention the Driver Station, the version mismatch between the image and the newest public Driver Station, and header or API version changes are `info`: listed for context, never a reason for a fix. A non-green result keeps the verified versions until a run is green, or until they are moved forward with `--accept`.
 
 ## Daily run and fixes
 
-The workflow `.github/workflows/protocol-watch.yml` runs every morning on GitHub Actions (or by hand from the Actions tab; tick **test** to open and close a test PR and issue). It checks `main` with `check.py --daily`; when the result is orange or red, Claude Code always attempts a fix (see [FIXING.md](FIXING.md)) and opens a draft PR when it passes (needs an `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` repository secret), otherwise the workflow opens or updates one `protocol-watch` issue. An open fix PR whose branch clears every red and orange finding, and that needs no robot test (no `needs-robot-test` label, no change under `ios/`), makes the status yellow. The final status is pushed to the branch `protocol-watch-status`, which the iPhone widget's daily task reads.
-
-
-The scheduled task runs `check.py --daily --state <widget data.json>` on a checkout of `main`, so the status follows the Fether code in the repository as well as upstream releases. When the result is orange or red it may open one draft PR for the kinds of problem listed in [FIXING.md](FIXING.md), and reports everything else on the widget.
+The workflow `.github/workflows/protocol-watch.yml` runs every morning on GitHub Actions (or by hand from the Actions tab; tick **test** to open and close a test PR and issue). It checks `main` with `check.py --daily`. When a fix is needed, Claude Code always attempts one (needs the Claude GitHub App and an `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` repository secret) and opens a draft PR when the check passes on its branch; otherwise the workflow opens or updates one `protocol-watch` issue. The final color is pushed to the branch `protocol-watch-status`, which the iPhone widget's daily task reads.
 
 ## Limits
 
