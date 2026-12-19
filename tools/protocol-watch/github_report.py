@@ -68,7 +68,9 @@ def problems(status: dict) -> list[dict]:
 
 
 def fingerprint(status: dict) -> str:
-    key = json.dumps([sorted(f["text"] for f in problems(status)), status.get("latest", {})], sort_keys=True)
+    # The fix step's outcome is part of it, so the first real attempt is reported once.
+    attempted = os.environ.get("CLAUDE_OUTCOME", "") not in ("", "skipped")
+    key = json.dumps([sorted(f["text"] for f in problems(status)), status.get("latest", {}), attempted], sort_keys=True)
     return hashlib.sha256(key.encode()).hexdigest()[:12]
 
 
