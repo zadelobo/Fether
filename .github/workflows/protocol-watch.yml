@@ -46,6 +46,10 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || 'main' }}
           fetch-depth: 0
 
+      - name: Keep a copy of the tools
+        # The fix step may switch the checkout to a fix branch with older tools; later steps use this copy.
+        run: cp -r tools/protocol-watch "$RUNNER_TEMP/pw-tools"
+
       - name: Swift toolchain cache
         uses: actions/cache@v4
         with:
@@ -112,7 +116,7 @@ jobs:
       - name: Check the fix PR branch
         if: env.TEST_MODE != 'true' && (steps.status.outputs.status == 'orange' || steps.status.outputs.status == 'red')
         run: |
-          BR=$(python3 tools/protocol-watch/github_report.py find-pr)
+          BR=$(python3 "$RUNNER_TEMP/pw-tools/github_report.py" find-pr)
           if [ -n "$BR" ]; then
             git fetch -q origin "$BR" && git worktree add -q "$RUNNER_TEMP/prb" FETCH_HEAD
             python3 "$RUNNER_TEMP/prb/tools/protocol-watch/check.py" --daily $STATE --out "$RUNNER_TEMP/pr-status.json" || true
@@ -123,7 +127,7 @@ jobs:
         env:
           CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
           ATTEMPT_NOTES: ${{ runner.temp }}/attempt.md
-        run: python3 tools/protocol-watch/github_report.py report --status "$RUNNER_TEMP/status.json" --pr-status "$RUNNER_TEMP/pr-status.json" --out "$RUNNER_TEMP/final.json"
+        run: python3 "$RUNNER_TEMP/pw-tools/github_report.py" report --status "$RUNNER_TEMP/status.json" --pr-status "$RUNNER_TEMP/pr-status.json" --out "$RUNNER_TEMP/final.json"
 
       - name: Publish status for the widget
         if: env.TEST_MODE != 'true'
