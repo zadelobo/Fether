@@ -43,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || 'main' }}
           fetch-depth: 0
 
       - name: Swift toolchain cache
@@ -76,6 +76,7 @@ jobs:
           EOF
 
       - name: Claude Code fix attempt
+        id: claude
         if: env.TEST_MODE != 'true' && env.HAS_CLAUDE == 'true' && (steps.status.outputs.status == 'orange' || steps.status.outputs.status == 'red')
         continue-on-error: true
         uses: anthropics/claude-code-action@v1
@@ -85,16 +86,21 @@ jobs:
           prompt: |
             REPO: ${{ github.repository }}
             The daily protocol watch for the Fether app came back ${{ steps.status.outputs.status }}.
-            Its full result is in ${{ runner.temp }}/status.json (findings, links, report_md).
-            Read tools/protocol-watch/FIXING.md and follow it exactly. Fix only what it lists under
-            "May fix". If nothing qualifies, change nothing and stop: the workflow opens the issue.
-            For a fix: create branch protocol-watch/fix-$(date +%Y%m%d) from main (or push to the
-            open PR whose branch starts with protocol-watch/), make the change, run
-            `swift test` in ios/Packages/FetherCore and
-            `python3 tools/protocol-watch/check.py --daily --out /tmp/after.json`, and only if both
-            show no red finding, push and open a draft PR into main with `gh pr create --draft`.
-            The PR body starts with the report_md block from status.json, then the evidence, what
-            changed and what still needs a robot test. Never merge, never touch other branches.
+            Its full result is in ${{ runner.temp }}/status.json (findings, links, report_md), and the
+            downloaded mrclib versions (headers and libMrcLib.so) are under $PROTOCOL_WATCH_WORK/mrclib.
+            Read tools/protocol-watch/FIXING.md and follow it exactly. Always attempt a fix for every
+            red and orange finding, within its hard limits.
+            Work on branch protocol-watch/fix-$(date +%Y%m%d) from main (or push to the open PR whose
+            branch starts with protocol-watch/). After the change, run `swift test` in
+            ios/Packages/FetherCore and
+            `python3 tools/protocol-watch/check.py --daily --out /tmp/after.json`. If both show no red
+            finding and the targeted findings are gone (or a docs change describes them accurately),
+            push and open a draft PR into main with `gh pr create --draft`. The PR body starts with the
+            report_md block from status.json, then the evidence, what changed, what is inferred, and
+            what still needs a robot test.
+            Whatever happens, write ${{ runner.temp }}/attempt.md: for each finding, what you tried,
+            the result of the tests and check, and why it passed or did not. Keep it under 60 lines.
+            Never merge, never touch main or other branches.
           claude_args: |
             --max-turns 60
             --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git:*),Bash(gh pr:*),Bash(swift:*),Bash(python3:*),Bash(cat:*),Bash(ls:*),Bash(date:*)"
@@ -110,6 +116,9 @@ jobs:
 
       - name: Issue and final status
         if: env.TEST_MODE != 'true'
+        env:
+          CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
+          ATTEMPT_NOTES: ${{ runner.temp }}/attempt.md
         run: python3 tools/protocol-watch/github_report.py report --status "$RUNNER_TEMP/status.json" --pr-status "$RUNNER_TEMP/pr-status.json" --out "$RUNNER_TEMP/final.json"
 
       - name: Publish status for the widget
