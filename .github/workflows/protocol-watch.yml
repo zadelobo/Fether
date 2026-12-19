@@ -6,7 +6,9 @@
 # - Orange or red: if an ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN secret is set, Claude Code
 #   tries a fix as tools/protocol-watch/FIXING.md allows and opens a draft PR. Without one, or when
 #   nothing may be fixed, it opens (or updates) one issue labelled protocol-watch.
-# - An open fix PR whose branch clears every red and orange finding, and needs no robot test, turns the status yellow.
+# - Colors: green, Fether works with the current versions; yellow, a fix PR clears the problem in the check
+#   and needs no robot test; orange, a fix PR clears it in the check but needs a physical robot test;
+#   red, a fix is needed and no PR clears it (an issue is opened). See tools/protocol-watch/FIXING.md.
 # - The final status goes to the branch protocol-watch-status, which the iPhone widget reads.
 # Run by hand with "Run workflow"; tick "test" to open and close a test PR and issue.
 name: Protocol watch
@@ -79,9 +81,13 @@ jobs:
           print("status=" + d["status"])
           EOF
 
+      - name: Robot library files for the fix step
+        if: env.TEST_MODE != 'true' && steps.status.outputs.status == 'red'
+        run: mkdir -p .protocol-watch && cp -r "$PROTOCOL_WATCH_WORK/mrclib" .protocol-watch/ 2>/dev/null || true
+
       - name: Claude Code fix attempt
         id: claude
-        if: env.TEST_MODE != 'true' && env.HAS_CLAUDE == 'true' && (steps.status.outputs.status == 'orange' || steps.status.outputs.status == 'red')
+        if: env.TEST_MODE != 'true' && env.HAS_CLAUDE == 'true' && steps.status.outputs.status == 'red'
         continue-on-error: true
         uses: anthropics/claude-code-action@v1
         with:
@@ -91,11 +97,13 @@ jobs:
           allowed_bots: claude
           prompt: |
             REPO: ${{ github.repository }}
-            The daily protocol watch for the Fether app came back ${{ steps.status.outputs.status }}.
+            The daily protocol watch found that Fether needs a fix for the latest release.
             Its full result is in ${{ runner.temp }}/status.json (findings, links, report_md), and the
             downloaded mrclib versions (headers and libMrcLib.so) are under $PROTOCOL_WATCH_WORK/mrclib.
+            The downloaded mrclib versions (headers and libMrcLib.so) are also copied into
+            .protocol-watch/mrclib in this checkout, so you can read them (strings, objdump, nm).
             Read tools/protocol-watch/FIXING.md and follow it exactly. Always attempt a fix for every
-            red and orange finding, within its hard limits.
+            finding at level break, change or error, within its hard limits.
             Work on branch protocol-watch/fix-$(date +%Y%m%d) from main (or push to the open PR whose
             branch starts with protocol-watch/). After the change, run `swift test` in
             ios/Packages/FetherCore and
@@ -111,10 +119,10 @@ jobs:
             Never merge, never touch main or other branches.
           claude_args: |
             --max-turns 60
-            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git:*),Bash(gh pr:*),Bash(gh label:*),Bash(swift:*),Bash(python3:*),Bash(cat:*),Bash(ls:*),Bash(date:*)"
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git:*),Bash(gh pr:*),Bash(gh label:*),Bash(strings:*),Bash(objdump:*),Bash(nm:*),Bash(swift:*),Bash(python3:*),Bash(cat:*),Bash(ls:*),Bash(date:*)"
 
       - name: Check the fix PR branch
-        if: env.TEST_MODE != 'true' && (steps.status.outputs.status == 'orange' || steps.status.outputs.status == 'red')
+        if: env.TEST_MODE != 'true' && steps.status.outputs.status == 'red'
         run: |
           BR=$(python3 "$RUNNER_TEMP/pw-tools/github_report.py" find-pr)
           if [ -n "$BR" ]; then

@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """GitHub side of the protocol watch, run by .github/workflows/protocol-watch.yml.
 
-Reads the check's status.json and, with the workflow's GITHUB_TOKEN:
-- finds an open fix PR (branch protocol-watch/...); if check.py passes with no red
-  on that branch (pr-status.json, written by the workflow), the status becomes yellow
-- orange or red without such a PR: opens the protocol-watch issue, or comments on
-  the open one when the findings or versions changed
-- green: closes the open protocol-watch issue with a comment
-Writes final.json: status.json plus "github": {"issue", "pr", ...} and the final status.
+Colors (see FIXING.md):
+  green   Fether works with the current versions: the check needs no fix
+  yellow  a fix is needed and a fix PR clears it, confirmed by the check on the PR's branch; no robot test needed
+  orange  a fix is needed and a fix PR clears it in the check, but it needs a test on a physical robot
+          (labelled needs-robot-test, or it changes anything under ios/)
+  red     a fix is needed and no fix PR clears it, for any reason; an issue is opened or updated
+
+Reads the check's status.json (green, or red when a fix is needed) and, with the workflow's GITHUB_TOKEN, looks at
+the open fix PR (branch protocol-watch/...) and pr-status.json, the check run on that PR's branch.
+Writes final.json: status.json plus "github": {"issue", "pr", ...} and the final color.
 
     github_report.py report --status status.json [--pr-status pr-status.json] --out final.json
     github_report.py find-pr            prints the open fix PR's branch, or nothing
@@ -64,8 +67,11 @@ def ensure_label() -> None:
         gh("POST", "/labels", {"name": LABEL, "color": "fbca04", "description": "Daily protocol watch"})
 
 
+ACTION = ("break", "change", "error")  # finding levels that need a fix
+
+
 def problems(status: dict) -> list[dict]:
-    return [f for f in status.get("findings", []) if f["level"] in ("red", "orange")]
+    return [f for f in status.get("findings", []) if f["level"] in ACTION]
 
 
 def fingerprint(status: dict, pr_state=None) -> str:
@@ -109,71 +115,85 @@ def report(args) -> int:
     pr_status = json.load(open(args.pr_status)) if args.pr_status and os.path.exists(args.pr_status) else None
     result = {"issue": None, "pr": None, "notes": []}
     final = dict(status)
+    needs_fix = status["status"] != "green"
+    left: list[dict] = []
+
+    def set_color(color: str, headline: str) -> None:
+        final["status"], final["headline"] = color, headline
+        if final.get("history"):
+            final["history"][-1]["status"] = color
 
     pr = open_fix_pr()
     if pr:
         result["pr"] = {"number": pr["number"], "url": pr["html_url"], "title": pr["title"], "branch": pr["head"]["ref"]}
-        # Yellow only when the fix clears everything: on the PR's branch the check finds no red or orange.
-        left = [f for f in (pr_status or {}).get("findings", []) if f["level"] in ("red", "orange")]
+        # The fix clears the problem when the check on the PR's branch finds nothing that needs a fix.
+        left = problems(pr_status) if pr_status else []
         result["pr"]["findings_left"] = len(left) if pr_status else None
-        # ...and only when it needs no test on a physical robot: no needs-robot-test label, and no change to
-        # the app or its protocol code (anything under ios/), which only a robot can confirm.
+        # It needs a robot test when labelled so, or when it changes the app or its protocol code (anything under
+        # ios/), which only a physical robot can confirm.
         labels = [l["name"] for l in pr.get("labels", [])]
         files = [f["filename"] for f in gh("GET", f"/pulls/{pr['number']}/files?per_page=100") or []]
         robot = ROBOT_LABEL in labels or any(f.startswith("ios/") for f in files)
         result["pr"]["needs_robot_test"] = robot
-        if pr_status and status["status"] in ("orange", "red") and not left and not robot:
-            final["status"] = "yellow"
-            final["headline"] = f"Fix PR #{pr['number']} is ready to merge"
-            if final.get("history"):
-                final["history"][-1]["status"] = "yellow"
+        if needs_fix and pr_status and not left:
+            if robot:
+                set_color("orange", f"Fix PR #{pr['number']} needs a robot test")
+            else:
+                set_color("yellow", f"Fix PR #{pr['number']} is ready to merge")
 
+    if needs_fix:
+        if final["status"] not in ("yellow", "orange"):
+            set_color("red", f"Fix PR #{pr['number']} does not fix it yet" if pr else "Fether needs a fix, no fix PR yet")
+
+    outcome = os.environ.get("CLAUDE_OUTCOME", "")
+    notes_path = os.environ.get("ATTEMPT_NOTES", "")
+    notes = open(notes_path).read().strip() if notes_path and os.path.exists(notes_path) else ""
     issue = open_issue()
-    if final["status"] in ("orange", "red"):
+    if final["status"] in ("yellow", "orange"):
+        why = (f"Fix PR #{pr['number']} clears every finding in the check on its branch and is ready to merge."
+               if final["status"] == "yellow" else
+               f"Fix PR #{pr['number']} clears every finding in the check on its branch, but it needs a test on a "
+               f"physical robot before you merge it (it changes the app's protocol code, or is labelled `{ROBOT_LABEL}`).")
+    elif pr:
+        left_txt = "".join(f"\n- **{f['level']}**: {f['text']}" for f in left) if pr_status else ""
+        why = (f"Fix PR #{pr['number']} is open, but it does not clear every finding: on its branch "
+               f"`check.py --daily` still reports these:{left_txt or ' (the branch could not be checked)'}")
+    elif outcome in ("", "skipped"):
+        why = ("No fix was attempted: the Claude Code step is not set up. Add an `ANTHROPIC_API_KEY` or "
+               "`CLAUDE_CODE_OAUTH_TOKEN` repository secret, or run `/install-github-app` in Claude Code.")
+    elif outcome == "failure":
+        why = "The Claude Code fix step failed to run to the end. See the workflow run log."
+    elif not notes:
+        why = ("The Claude Code step ran but left no attempt notes, so no fix was attempted. The action skips itself "
+               "when the workflow file differs from the one on the default branch; see the workflow run's annotations.")
+    else:
+        why = "Claude Code attempted a fix, but no attempt passed the tests and the check, so no PR was opened."
+    if notes:
+        why += "\n\n<details><summary>What was attempted</summary>\n\n" + notes[:6000] + "\n\n</details>"
+    prs = result.get("pr") or {}
+    pr_state = [prs.get("number"), prs.get("findings_left"), prs.get("needs_robot_test"), final["status"]] if prs else None
+    fp = fingerprint(status, pr_state)
+
+    if final["status"] == "red":
+        # No fix PR clears it: open the issue, or comment on the open one when something changed.
         ensure_label()
-        outcome = os.environ.get("CLAUDE_OUTCOME", "")
-        notes_path = os.environ.get("ATTEMPT_NOTES", "")
-        notes = open(notes_path).read().strip() if notes_path and os.path.exists(notes_path) else ""
-        if pr and result["pr"].get("needs_robot_test") and not left:
-            why = (f"Fix PR #{pr['number']} clears every finding in the simulated check, but it needs a test on a "
-                   "physical robot before it can be trusted (it changes the app's protocol code, or is labelled "
-                   f"`{ROBOT_LABEL}`). Test it on a robot, then merge.")
-        elif pr:
-            left_txt = "".join(f"\n- **{f['level']}**: {f['text']}" for f in left) if pr_status else ""
-            why = (f"Fix PR #{pr['number']} is open, but it does not clear every finding: on its branch "
-                   f"`check.py --daily` still reports these:{left_txt or ' (the branch could not be checked)'}")
-        elif outcome in ("", "skipped"):
-            why = ("No fix was attempted: the Claude Code step is not set up. Add an `ANTHROPIC_API_KEY` or "
-                   "`CLAUDE_CODE_OAUTH_TOKEN` repository secret, or run `/install-github-app` in Claude Code.")
-        elif outcome == "failure":
-            why = "The Claude Code fix step failed to run to the end. See the workflow run log."
-        elif not notes:
-            why = ("The Claude Code step ran but left no attempt notes, so no fix was attempted. The action skips itself "
-                   "when the workflow file differs from the one on the default branch; see the workflow run's annotations.")
-        else:
-            why = "Claude Code attempted a fix, but no attempt passed the tests and the check, so no PR was opened."
-        if notes:
-            why += "\n\n<details><summary>What was attempted</summary>\n\n" + notes[:6000] + "\n\n</details>"
-        prs = result.get("pr") or {}
-        pr_state = [prs.get("number"), prs.get("findings_left"), prs.get("needs_robot_test")] if prs else None
-        fp = fingerprint(status, pr_state)
         if not issue:
             issue = gh("POST", "/issues", {"title": f"Protocol watch: {final['headline'][:80]}",
                                            "body": issue_body(status, why, fp), "labels": [LABEL]})
             summary(f"Opened issue #{issue['number']}: {issue['html_url']}")
-        else:
-            seen = issue.get("body") or ""
-            for c in gh("GET", f"/issues/{issue['number']}/comments?per_page=100") or []:
-                seen += c.get("body") or ""
-            if f"protocol-watch:fp={fp}" not in seen:
-                gh("POST", f"/issues/{issue['number']}/comments", {"body": "The findings, versions or fix PR changed.\n\n" + issue_body(status, why, fp)})
-                summary(f"Updated issue #{issue['number']}")
-            else:
-                summary(f"Issue #{issue['number']} already has these findings")
+    if issue and final["status"] != "green":
+        seen = issue.get("body") or ""
+        for c in gh("GET", f"/issues/{issue['number']}/comments?per_page=100") or []:
+            seen += c.get("body") or ""
+        if f"protocol-watch:fp={fp}" not in seen:
+            gh("POST", f"/issues/{issue['number']}/comments",
+               {"body": f"Status: **{final['status']}**. The findings, versions or fix PR changed.\n\n" + issue_body(status, why, fp)})
+            summary(f"Updated issue #{issue['number']}")
         result["issue"] = {"number": issue["number"], "url": issue["html_url"], "title": issue["title"]}
     elif issue and final["status"] == "green":
         gh("POST", f"/issues/{issue['number']}/comments",
-           {"body": f"The daily check now passes on `main`.\n\n{status.get('report_md', '')}\n\n[Workflow run]({RUN_URL})"})
+           {"body": f"The daily check now passes on `main`: Fether works with the current versions.\n\n"
+                    f"{status.get('report_md', '')}\n\n[Workflow run]({RUN_URL})"})
         gh("PATCH", f"/issues/{issue['number']}", {"state": "closed", "state_reason": "completed"})
         summary(f"Closed issue #{issue['number']}: the check passes")
 
