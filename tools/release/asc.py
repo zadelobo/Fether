@@ -179,6 +179,8 @@ def store_state(_args):
     if not results:
         sys.exit(f"The App Store lookup has no app {app}")
     print(f"live={results[0]['version']}")
+    if not (os.environ.get("ASC_ISSUER_ID") and (os.environ.get("ASC_KEY_P8") or os.environ.get("ASC_KEY_PATH"))):
+        return  # No key yet: the live version alone still closes issues
     newest = max(versions(app), key=lambda v: vtuple(v["attributes"]["versionString"]), default=None)
     if newest:
         print(f"review_version={newest['attributes']['versionString']}")
