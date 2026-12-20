@@ -187,7 +187,7 @@ private struct Thumb: View {
         // Unit vector from the tip back toward the hand.
         let back = CGSize(width: -sin(a), height: cos(a))
         // The pad sits a little below the tip; slide in from further back along the thumb.
-        let along = Self.length / 2 - 11 + (1 - reach) * 46
+        let along: CGFloat = Self.length / 2 - 11 + (1 - CGFloat(reach)) * 46
         ZStack(alignment: .top) {
             Capsule().fill(Theme.porcelainDim)
             Capsule().stroke(Theme.enamel, lineWidth: 3)
