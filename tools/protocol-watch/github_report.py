@@ -179,7 +179,7 @@ def should_attempt(args) -> int:
     """Prints yes or no. A fix is attempted for a finding that has no open issue yet, whose open issue has not seen
     the versions tested today (a new release), or whose fix PR you closed to ask for another try. A finding that an
     open fix PR covers, or whose open issue already saw these versions, gets no new attempt, PR or issue.
-    With --issues-out, writes {finding text: open issue number} for the fix step's "Fixes #N" lines."""
+    With --issues-out, writes {finding text: open issue number} for the fix step's "Refs #N" lines."""
     status = json.load(open(args.status))
     vk, pr, issues = versions_key(status), open_fix_pr(), watch_issues("open")
     attempt, reasons, mapping = False, [], {}
@@ -344,6 +344,9 @@ def report(args) -> int:
     if not any(f["level"] == "error" for f in status.get("findings", [])):
         current = {finding_key(f) for f in found}
         for it in open_issues:
+            # A merged fix's issue stays open until the fix is live on the App Store (.github/workflows/release.yml).
+            if "awaiting-release" in {l["name"] for l in it.get("labels", [])}:
+                continue
             marks = markers(thread_text(it["number"], it.get("body")), "finding")
             if marks and not (marks & current):
                 gh("POST", f"/issues/{it['number']}/comments",

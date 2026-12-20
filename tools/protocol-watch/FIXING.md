@@ -32,7 +32,8 @@ A problem is one finding that needs a fix (for example "New daemon message durin
 | A new finding appears | One new issue for it, titled `Protocol watch (2027.1): <finding>` |
 | A finding is still there in a new release | A "Still present" comment on its issue, with the new version table, and the new version labels |
 | A finding is still there, same versions | Nothing. No new fix attempt, PR or issue |
-| A finding is gone, after a check that ran fully | Its issue is closed with a "No longer seen" comment (or by its fix PR's "Fixes #N") |
+| A finding is gone, after a check that ran fully | Its issue is closed with a "No longer seen" comment, unless a merged fix PR is shipping it (labelled `awaiting-release`) |
+| A merged fix PR changed the app | Its issues stay open, labelled `awaiting-release`, until the App Store serves the version with the fix; then they close (see [Release](../release/README.md)) |
 | A fixed finding comes back | A new issue that links to the old, closed one |
 
 A fix is attempted for a finding that has no open issue yet, whose issue has not seen today's versions (a new release), or whose fix PR you closed (not merged) after the issue's last update, which asks for another try. A finding that an open fix PR covers gets no new attempt; an open fix PR with no finding marker counts as covering every finding.
@@ -72,12 +73,13 @@ These hold even while attempting a fix, because without them a check could pass 
 - Add the label `needs-robot-test` (create it if missing, color `d93f0b`) when the change can only be confirmed on a physical robot: any change to the app or its protocol code under `ios/`, or anything inferred rather than proven. The workflow treats every change under `ios/` as needing one, label or not
 - No merge, no approval and no change to other branches
 - While such a PR is open and the check on its branch finds nothing left to fix, the widget shows **yellow** if it needs no robot test, or **orange** if it does (see Colors). After you merge it, the next run tests `main` and the widget goes green if the fix holds
+- Merging a fix PR that changes the app ships it: `.github/workflows/release.yml` bumps the patch version, uploads the build and submits it for review, released as soon as Apple approves it. Merge only after the robot test
 
 ## Every issue
 
 - Opened only while the status is red for its finding: no fix PR covers or clears it. While a fix PR is yellow or orange, the issue gets one comment pointing to it
 - The body: the `report_md` block from `status.json` (versions tested, with links); the finding, word for word; what was attempted and why it did not pass, or why no attempt ran; and what a person needs to do
-- Fix PRs write `Fixes #N` for each finding's issue (the workflow gives the fix step the map in `issues.json`), so merging the fix closes the issue
+- Fix PRs write `Refs #N` for each finding's issue (the workflow gives the fix step the map in `issues.json`). Merging the fix starts an App Store release when it changes the app, and the issue closes once that version is live; a fix that does not change the app closes its issues on merge
 
 ## Test run
 
