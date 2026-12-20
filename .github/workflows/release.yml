@@ -2,12 +2,12 @@
 # See tools/release/README.md.
 #
 # - A merge into main of a protocol-watch/fix-* PR that changes the app (anything under ios/): bump the patch
-#   version (newest of the last v* tag and App Store Connect, 1.0.0 -> 1.0.1), build, sign, upload, tag
-#   v<version>, and submit for review, released automatically once approved. The PR's issues are labelled
+#   version (newest of the last v* tag and App Store Connect, 1.0.0 -> 1.0.1), publish the GitHub release
+#   "Fether <version>" tagged v<version> on the merge commit (as v1.0.0), build, sign, upload, and submit for review, released automatically once approved. The PR's issues are labelled
 #   awaiting-release and stay open.
 # - The same merge without an app change: nothing to ship, its issues are closed.
-# - Every two hours: if any issue is awaiting-release, ask the public App Store lookup which version is live and
-#   close the issues whose fix it carries; comment once if App Review rejected the version.
+# - Every two hours: ask the public App Store lookup which version is live, close the awaiting-release issues
+#   whose fix it carries, and mark that version's GitHub release live; comment once if App Review rejected it.
 # - Run by hand with dry_run (default) to build and sign without uploading or submitting.
 #
 # Needs, in the app-store environment (or as repository secrets): ASC_KEY_P8 (the .p8 key's text),
@@ -90,11 +90,18 @@ jobs:
       - name: Version
         id: v
         run: |
+          # A re-run keeps the version its merge was already released as.
+          HERE=$(git tag --points-at "$GITHUB_SHA" -l 'v*' --sort=-v:refname | head -1)
           TAG=$(git tag -l 'v*' --sort=-v:refname | head -1)
-          VERSION=$(python3 tools/release/asc.py next-version --tag "$TAG")
+          if [ -n "$HERE" ]; then VERSION=${HERE#v}; else VERSION=$(python3 tools/release/asc.py next-version --tag "$TAG"); fi
           BUILD="${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"; echo "build=$BUILD" >> "$GITHUB_OUTPUT"
           echo "Releasing Fether $VERSION ($BUILD), after $TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: GitHub release
+        # Tags the merge commit v<version> and publishes "Fether <version>", like v1.0.0, when the merge happens.
+        if: env.DRY_RUN != 'true' && env.PR != ''
+        run: python3 tools/release/issues.py publish --pr "$PR" --issues "$ISSUES" --version "${{ steps.v.outputs.version }}" --sha "$GITHUB_SHA"
 
       - name: Hold the issues until the fix is live
         if: env.DRY_RUN != 'true' && env.PR != ''
@@ -130,11 +137,12 @@ jobs:
             -allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 
-      - name: Tag
-        if: env.DRY_RUN != 'true'
+      - name: Tag a hand-run release
+        # A merge was tagged by its GitHub release above; a full release run by hand gets a bare tag.
+        if: env.DRY_RUN != 'true' && env.PR == ''
         run: |
-          git tag "v${{ steps.v.outputs.version }}" "$GITHUB_SHA"
-          git push origin "v${{ steps.v.outputs.version }}"
+          git tag "v${{ steps.v.outputs.version }}" "$GITHUB_SHA" 2>/dev/null || true
+          git push origin "v${{ steps.v.outputs.version }}" || true
 
       - name: Submit for review
         if: env.DRY_RUN != 'true'
@@ -156,14 +164,7 @@ jobs:
       ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
     steps:
       - uses: actions/checkout@v4
-      - name: Anything awaiting release?
-        id: any
-        run: |
-          N=$(curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/issues?state=open&labels=awaiting-release&per_page=1" | jq length)
-          echo "n=$N" >> "$GITHUB_OUTPUT"
-      - name: Close the issues whose fix is live
-        if: steps.any.outputs.n != '0'
+      - name: Close the issues whose fix is live, mark its release live
         run: |
           pip3 install -q --break-system-packages pyjwt cryptography
           python3 tools/release/asc.py store-state | tee "$RUNNER_TEMP/state"

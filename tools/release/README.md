@@ -6,11 +6,12 @@
 
 | Event | What the workflow does |
 | --- | --- |
-| You merge a `protocol-watch/fix-*` PR that changes the app (anything under `ios/`) | Labels the issues the PR references (`Refs #N`) `awaiting-release`, reopening any the merge closed. Bumps the patch version (the newest of the last `v*` tag and every version App Store Connect knows, so 1.0.0 becomes 1.0.1), archives and signs on a macOS runner, uploads, tags the merge commit `v<version>`, and submits it for review with release type "automatically after approval" and no phased release |
+| You merge a `protocol-watch/fix-*` PR that changes the app (anything under `ios/`) | Labels the issues the PR references (`Refs #N`) `awaiting-release`, reopening any the merge closed. Bumps the patch version (the newest of the last `v*` tag and every version App Store Connect knows, so 1.0.0 becomes 1.0.1), publishes the GitHub release "Fether <version>" tagged `v<version>` on the merge commit (like `v1.0.0`, at merge time), archives and signs on a macOS runner, uploads, and submits it for review with release type "automatically after approval" and no phased release |
 | You merge a `protocol-watch/fix-*` PR that does not change the app | Closes its issues: there is nothing to ship |
 | Any other push to `main` | Nothing |
-| Every two hours, while an issue is `awaiting-release` | Reads the version the public App Store lookup serves (`itunes.apple.com/lookup`, US storefront). Closes each issue whose version is at or below it, with a "Live on the App Store" comment. If App Review rejected the version, comments once with the state |
-| Run by hand (Actions, Release, Run workflow) | With **dry run** ticked (the default): archive and sign only, to check signing. Unticked: a full release of `main`, with no issues to hold |
+| Every two hours | Reads the version the public App Store lookup serves (`itunes.apple.com/lookup`, US storefront). Closes each `awaiting-release` issue whose version is at or below it, with a "Live on the App Store" comment, and changes that version's GitHub release from "submitted to App Review" to "live on the App Store". If App Review rejected the version, comments once with the state |
+| Run by hand (Actions, Release, Run workflow) | With **dry run** ticked (the default): archive and sign only, to check signing. Unticked: a full release of `main`, with a bare `v<version>` tag and no GitHub release or issues |
+| A re-run of a failed release | Keeps the version already tagged on that merge commit, so a failed build never skips a number |
 
 A newer fix that arrives while an older version is still waiting for or in review cancels that submission and takes its place: everything on `main` is in the newer build. A version that Apple approved but that is not yet released stops the workflow with a message; release it in App Store Connect and re-run.
 

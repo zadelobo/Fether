@@ -10,9 +10,13 @@ protocol-watch issues that stay open until the fix is live on the App Store.
                        version carries the fix
   resolve --pr N --issues "12 14"
                        Close them: the PR fixed them without changing the app, so there is nothing to ship
+  publish --pr N --issues "12 14" --version 1.0.1 --sha SHA
+                       Publish the GitHub release v1.0.1 ("Fether 1.0.1") on the merge commit, as v1.0.0 was.
+                       Does nothing if it exists (a re-run)
   live --version 1.0.1 [--review-version 1.0.2 --review-state REJECTED]
                        Close every awaiting-release issue whose version is at or below the version the App Store
-                       serves; comment once on those whose version App Review rejected
+                       serves; comment once on those whose version App Review rejected. Marks the release
+                       of the live version as live on the App Store
 """
 import argparse
 import json
@@ -115,7 +119,55 @@ def resolve(args):
         print(f"#{n}: closed")
 
 
+STORE_MARK = re.compile(r"<!-- release:store -->.*?<!-- /release:store -->", re.S)
+
+
+def store_block(text):
+    return f"<!-- release:store -->\n{text}\n<!-- /release:store -->"
+
+
+def publish(args):
+    tag = f"v{args.version}"
+    try:
+        gh("GET", f"/releases/tags/{tag}")
+        print(f"Release {tag} exists")
+        return
+    except RuntimeError:
+        pass
+    pr = gh("GET", f"/pulls/{args.pr}")
+    prev = next((r["tag_name"] for r in gh("GET", "/releases?per_page=30") or []
+                 if not r["draft"] and r["tag_name"].startswith("v")), "")
+    tracked = ", ".join(f"#{n}" for n in nums(args.issues))
+    lines = [f"A protocol watch fix: Fether keeps working with the latest FIRST Driver Station and Systemcore releases.",
+             "", "## What changed", "", f"- {pr['title']} (#{pr['number']})"]
+    if tracked:
+        lines.append(f"- Fixes the protocol watch findings in {tracked}")
+    lines += ["", "## Install", "",
+              store_block(f"Fether {args.version} is submitted to App Review and is released on the "
+                          f"[App Store]({STORE}) as soon as Apple approves it."),
+              "", "To build it from source instead, see "
+              "[Getting started](https://github.com/zadelobo/Fether#getting-started)."]
+    if prev:
+        lines += ["", f"**Full Changelog**: https://github.com/{REPO}/compare/{prev}...{tag}"]
+    gh("POST", "/releases", {"tag_name": tag, "target_commitish": args.sha, "name": f"Fether {args.version}",
+                             "body": "\n".join(lines), "draft": False, "prerelease": False, "make_latest": "true"})
+    print(f"Published release {tag} on {args.sha[:7]}")
+
+
+def mark_live(version):
+    try:
+        rel = gh("GET", f"/releases/tags/v{version}")
+    except RuntimeError:
+        return
+    body = rel.get("body") or ""
+    done = store_block(f"Fether {version} is live on the [App Store]({STORE}).")
+    if STORE_MARK.search(body) and done not in body:
+        gh("PATCH", f"/releases/{rel['id']}", {"body": STORE_MARK.sub(lambda _: done, body)})
+        print(f"Release v{version}: marked live")
+
+
 def live(args):
+    mark_live(args.version)
     issues = gh("GET", f"/issues?state=open&labels={AWAITING}&per_page=100") or []
     live_v = vtuple(args.version)
     for it in issues:
@@ -155,11 +207,13 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("gate"); g.add_argument("--sha", required=True)
     h = sub.add_parser("hold"); h.add_argument("--pr", required=True); h.add_argument("--issues", default=""); h.add_argument("--version", required=True)
+    pb = sub.add_parser("publish"); pb.add_argument("--pr", required=True); pb.add_argument("--issues", default="")
+    pb.add_argument("--version", required=True); pb.add_argument("--sha", required=True)
     r = sub.add_parser("resolve"); r.add_argument("--pr", required=True); r.add_argument("--issues", default="")
     l = sub.add_parser("live"); l.add_argument("--version", required=True)
     l.add_argument("--review-version", default=""); l.add_argument("--review-state", default="")
     a = p.parse_args()
-    {"gate": gate, "hold": hold, "resolve": resolve, "live": live}[a.cmd](a)
+    {"gate": gate, "hold": hold, "publish": publish, "resolve": resolve, "live": live}[a.cmd](a)
 
 
 if __name__ == "__main__":
