@@ -9,7 +9,7 @@
                               and submit it for review, released automatically once approved.
 
   store-state                 For $GITHUB_OUTPUT: live=, the version the public App Store lookup serves
-                              (what users get), and review_version= / review_state=, the newest version
+                              (what users get; empty when the app is not on sale there), and review_version= / review_state=, the newest version
                               in App Store Connect and its state (IN_REVIEW, REJECTED, ...).
 
 Auth: an App Store Connect API key. ASC_KEY_ID, ASC_ISSUER_ID, and ASC_KEY_P8 (the .p8 text) or
@@ -176,9 +176,13 @@ def store_state(_args):
     url = f"https://itunes.apple.com/lookup?id={app}&country={os.environ.get('ASC_COUNTRY', 'us')}&t={int(time.time())}"
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "fether-release"}), timeout=30) as r:
         results = json.loads(r.read()).get("results", [])
-    if not results:
-        sys.exit(f"The App Store lookup has no app {app}")
-    print(f"live={results[0]['version']}")
+    if results:
+        print(f"live={results[0]['version']}")
+    else:
+        # Not on sale in that storefront (never released, or not available there): nothing is live yet.
+        print(f"::warning::The public App Store lookup ({os.environ.get('ASC_COUNTRY', 'us')}) has no app {app}: "
+              "it is not on sale there, so no fix counts as live", file=sys.stderr)
+        print("live=")
     if not (os.environ.get("ASC_ISSUER_ID") and (os.environ.get("ASC_KEY_P8") or os.environ.get("ASC_KEY_PATH"))):
         return  # No key yet: the live version alone still closes issues
     newest = max(versions(app), key=lambda v: vtuple(v["attributes"]["versionString"]), default=None)

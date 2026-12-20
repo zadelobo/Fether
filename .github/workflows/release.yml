@@ -6,8 +6,10 @@
 #   "Fether <version>" tagged v<version> on the merge commit (as v1.0.0), build, sign, upload, and submit for review, released automatically once approved. The PR's issues are labelled
 #   awaiting-release and stay open.
 # - The same merge without an app change: nothing to ship, its issues are closed.
-# - Every two hours: ask the public App Store lookup which version is live, close the awaiting-release issues
-#   whose fix it carries, and mark that version's GitHub release live; comment once if App Review rejected it.
+# - Every two hours, only while a shipped fix waits (an awaiting-release issue, or a release not yet marked live):
+#   ask the public App Store lookup which version is live, close the issues whose fix it carries, and mark that
+#   version's GitHub release live; comment once if App Review rejected it. Otherwise the run stops after one
+#   quick check.
 # - Run by hand with dry_run (default) to build and sign without uploading or submitting.
 #
 # Needs, in the app-store environment (or as repository secrets): ASC_KEY_P8 (the .p8 key's text),
@@ -164,8 +166,14 @@ jobs:
       ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
     steps:
       - uses: actions/checkout@v4
+      - name: Anything waiting on the App Store?
+        # Nothing has shipped since the last check: stop here, quietly.
+        id: wait
+        run: python3 tools/release/issues.py pending | tee -a "$GITHUB_OUTPUT"
       - name: Close the issues whose fix is live, mark its release live
+        if: steps.wait.outputs.waiting == 'yes'
         run: |
+          set -o pipefail
           pip3 install -q --break-system-packages pyjwt cryptography
           python3 tools/release/asc.py store-state | tee "$RUNNER_TEMP/state"
           . "$RUNNER_TEMP/state"
