@@ -123,7 +123,8 @@ jobs:
             push and open a draft PR into main with `gh pr create --draft`. The PR body starts with the
             report_md block from status.json, then the evidence, what changed, what is inferred, and
             what still needs a robot test. ${{ runner.temp }}/issues.json maps each finding to its open
-            issue: add a line "Fixes #N" to the PR body for each finding the PR fixes.
+            issue: add a line "Refs #N" to the PR body for each finding the PR fixes (not "Fixes": the
+            release workflow closes the issue once the fix is live on the App Store).
             If the change can only be confirmed on a physical robot
             (any change under ios/, or anything inferred), add the label needs-robot-test
             (`gh label create needs-robot-test --color d93f0b` if it is missing, then `gh pr edit --add-label`).
