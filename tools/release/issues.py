@@ -13,6 +13,7 @@ protocol-watch issues that stay open until the fix is live on the App Store.
   publish --pr N --issues "12 14" --version 1.0.1 --sha SHA
                        Publish the GitHub release v1.0.1 ("Fether 1.0.1") on the merge commit, as v1.0.0 was.
                        Does nothing if it exists (a re-run)
+  pending              waiting=yes when an issue is awaiting-release or the newest release is not marked live yet
   live --version 1.0.1 [--review-version 1.0.2 --review-state REJECTED]
                        Close every awaiting-release issue whose version is at or below the version the App Store
                        serves; comment once on those whose version App Review rejected. Marks the release
@@ -166,7 +167,22 @@ def mark_live(version):
         print(f"Release v{version}: marked live")
 
 
+def waiting():
+    """Whether anything waits on the App Store: an awaiting-release issue, or a release not yet marked live."""
+    if [it for it in gh("GET", f"/issues?state=open&labels={AWAITING}&per_page=100") or [] if "pull_request" not in it]:
+        return True
+    rel = next((r for r in gh("GET", "/releases?per_page=5") or [] if not r["draft"]), None)
+    return bool(rel and "<!-- release:store -->" in (rel.get("body") or "") and "is live on the" not in rel["body"])
+
+
+def pending(_args):
+    print(f"waiting={'yes' if waiting() else 'no'}")
+
+
 def live(args):
+    if not args.version.strip():
+        print("The App Store does not serve Fether yet: nothing is live, nothing to close")
+        return
     mark_live(args.version)
     issues = gh("GET", f"/issues?state=open&labels={AWAITING}&per_page=100") or []
     live_v = vtuple(args.version)
@@ -210,10 +226,11 @@ def main():
     pb = sub.add_parser("publish"); pb.add_argument("--pr", required=True); pb.add_argument("--issues", default="")
     pb.add_argument("--version", required=True); pb.add_argument("--sha", required=True)
     r = sub.add_parser("resolve"); r.add_argument("--pr", required=True); r.add_argument("--issues", default="")
+    sub.add_parser("pending")
     l = sub.add_parser("live"); l.add_argument("--version", required=True)
     l.add_argument("--review-version", default=""); l.add_argument("--review-state", default="")
     a = p.parse_args()
-    {"gate": gate, "hold": hold, "publish": publish, "resolve": resolve, "live": live}[a.cmd](a)
+    {"gate": gate, "hold": hold, "publish": publish, "resolve": resolve, "live": live, "pending": pending}[a.cmd](a)
 
 
 if __name__ == "__main__":
