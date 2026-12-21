@@ -6,7 +6,7 @@ Test setup used so far: a Pi 5 Systemcore, Limelight OS 2027.0.0-beta15, RobotPy
 
 ## 1. Wrong-protocol handling and robot version display (2026-12-21)
 
-**Branch:** not on any branch yet. The change is uncommitted in the working tree on `main` (files: `DSProtocol.swift`, `DSConsole.swift`, `DriverStationSession.swift`, `Support.swift`, the app's `AppModel`/`ControllerScreen`/`PanelScreen`/`SettingsView`/`ContentView`, three test files, `README.md`). Commit it to a branch before testing on the phone.
+**Branch:** `ds-version-handling` (pushed to origin, commit `1000d82`; not merged into `main`, so `main` has none of this code). Check it out with `git switch ds-version-handling` before testing. Files: `DSProtocol.swift`, `DSConsole.swift`, `DriverStationSession.swift`, `Support.swift`, the app's `AppModel`/`ControllerScreen`/`PanelScreen`/`SettingsView`/`ContentView`, three test files, `README.md`.
 
 Verified so far: `swift test` (33 pass); simulator against a fake robot (Wrong Protocol screen with the message and ENABLE unavailable, connected state, About rows); the real 2027.0 robot, disabled, no motion (connected at about 2 ms, accepted replies, 8.8 V); protocol-watch in a Linux container (only the expected `Unknown Tag 254`).
 
