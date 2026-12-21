@@ -386,6 +386,13 @@ def release_links(latest: dict, verified: dict, mrclib_tested: str | None) -> di
         "ds_verified": {"version": verified.get("ds", ""), "url": f"{DS_REPO}/releases/tag/{verified.get('ds', '')}"},
         "systemcore_verified": {"version": verified.get("systemcore_beta", ""),
                                 "url": f"{SC_REPO}/releases/tag/{verified.get('systemcore_beta', '')}"},
+        "systemcore_alpha": {"version": latest.get("systemcore_alpha", ""),
+                             "url": f"{SC_REPO}/releases/tag/{latest.get('systemcore_alpha', '')}"},
+        "systemcore_alpha_verified": {"version": verified.get("systemcore_alpha", ""),
+                                      "url": f"{SC_REPO}/releases/tag/{verified.get('systemcore_alpha', '')}"},
+        "wpilib": {"version": latest.get("wpilib", ""), "url": f"{WPILIB_REPO}/releases/tag/{latest.get('wpilib', '')}"},
+        "wpilib_verified": {"version": verified.get("wpilib", ""),
+                            "url": f"{WPILIB_REPO}/releases/tag/{verified.get('wpilib', '')}"},
     }
 
 
@@ -456,7 +463,8 @@ def main() -> int:
     state = json.loads(args.state.read_text()) if args.state else {}
     if "dsVerified" in state:
         state = from_widget(state)
-    verified = dict(state.get("verified") or baseline["verified"])
+    # A state may predate a verified version (WPILib was added later): the baseline fills the gap.
+    verified = {**baseline["verified"], **(state.get("verified") or {})}
     history = list(state.get("history") or [])
     if args.accept and state.get("latest"):
         verified.update({k: v for k, v in state["latest"].items() if k in verified})
@@ -591,7 +599,9 @@ def main() -> int:
         "headline": headline,
         "checked_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
         "latest": latest,
-        "verified": verified if status != "green" else {**verified, **{k: latest[k] for k in labels if k in latest}},
+        # WPILib is not tested and never counts as new; on green it moves with the others, by release date.
+        "verified": verified if status != "green" else {**verified, **{k: latest[k] for k in [*labels, "wpilib"]
+                                                                       if latest.get(k)}},
         "new": new,
         "findings": findings,
         "conformance": {k: result[k] for k in ("mrclib", "api_version", "drop_cutoff_ms", "teleop_opmode",

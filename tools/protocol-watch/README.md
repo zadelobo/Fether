@@ -47,7 +47,7 @@ python3 tools/protocol-watch/check.py --force --out status.json    # always run 
 python3 tools/protocol-watch/check.py --state last.json --out status.json
 ```
 
-`SWIFT_BIN` points at a `swift` binary if it is not on `PATH` or in `/opt/swift`; `PROTOCOL_WATCH_WORK` sets the scratch directory (default `/tmp/protocol-watch`). The output is `status.json`: `status`, `headline`, `latest`, `verified` (advanced when green), `new`, `findings` (`info`, `orange`, `red`) and the conformance summary.
+`SWIFT_BIN` points at a `swift` binary if it is not on `PATH` or in `/opt/swift`; `PROTOCOL_WATCH_WORK` sets the scratch directory (default `/tmp/protocol-watch`). The output is `status.json`: `status`, `headline`, `latest`, `verified` (advanced when green), `new`, `findings` (`info`, `orange`, `red`) and the conformance summary. `verified` includes the WPILib release that matches the verified image by release date; WPILib is never tested and never counts as new. The workflow's `github_report.py report` adds `github` (issues, fix PR) and `app_store`: the version Apple's public lookup serves, the newest `vX.Y.Z` GitHub release and whether it is `github` only, `submitted` or `live`, and the `awaiting-release` issues, all read from what `.github/workflows/release.yml` leaves behind, so the App Store Connect key stays in that workflow. `pending` is true while a merged fix is not yet in the App Store build. The site's status page (https://fether.zadelobo.com/status) reads all of it.
 
 The Fether protocol widget (an iPhone Home Screen widget in the Claude app, source in `widget/`) reads its own `data.json`; pass that file as `--state` and the checker takes its verified versions and history from it.
 
