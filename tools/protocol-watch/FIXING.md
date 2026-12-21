@@ -9,6 +9,7 @@ The workflow tests the newest Fether code on `main` every morning (`check.py --d
 | Color | Meaning |
 | --- | --- |
 | green | Up to date: Fether works with the current versions. The check finds nothing to fix |
+| blue | The check finds nothing to fix, but a merged fix is not in the App Store build yet: it is waiting for App Review or release (`.github/workflows/release.yml`). Goes green once the App Store serves it |
 | yellow | A minor change, confirmed by the check: a fix PR is open, the check on its branch finds nothing left to fix, and it needs no physical robot test. Merge it |
 | orange | A major change: a fix PR is open and the check on its branch finds nothing left to fix, but it needs a physical robot test before you approve it (labelled `needs-robot-test`, or it changes anything under `ios/`) |
 | red | A fix is needed and no PR clears it, for any reason: no attempt passed, the fix step is not set up, GitHub refused the push, or the check itself could not run. An issue is opened |

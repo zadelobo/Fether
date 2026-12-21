@@ -2,7 +2,9 @@
 """GitHub side of the protocol watch, run by .github/workflows/protocol-watch.yml.
 
 Colors (see FIXING.md):
-  green   Fether works with the current versions: the check needs no fix
+  green   Fether works with the current versions: the check needs no fix, and the App Store build has every fix
+  blue    the check needs no fix, but a merged fix is not in the App Store build yet (waiting for App Review
+          or release, see .github/workflows/release.yml)
   yellow  a fix is needed and a fix PR clears it, confirmed by the check on the PR's branch; no robot test needed
   orange  a fix is needed and a fix PR clears it in the check, but it needs a test on a physical robot
           (labelled needs-robot-test, or it changes anything under ios/)
@@ -412,6 +414,12 @@ def report(args) -> int:
         final["app_store"] = app_store()
     except Exception as e:  # never let the App Store side stop the status from publishing
         final["app_store"] = {"url": STORE_URL, "error": str(e)[:200]}
+    # Main works, but teams download the App Store build: while it lacks a merged fix, say so. Any color a
+    # finding sets (yellow, orange, red) comes first.
+    store = final["app_store"]
+    if final["status"] == "green" and store.get("pending"):
+        v = next((a["version"] for a in store.get("awaiting", []) if a.get("version")), None) or (store.get("release") or {}).get("version")
+        set_color("blue", f"The fix in Fether {v} is waiting for the App Store" if v else "A fix is waiting for the App Store")
     json.dump(final, open(args.out, "w"), indent=2)
     summary(f"Status: **{final['status']}**, {final['headline']}")
     return 0
