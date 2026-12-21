@@ -168,6 +168,22 @@ public enum DSControlPacket {
     }
 }
 
+/// What one datagram on the status port turned out to be.
+public enum DSStatusParse: Equatable, Sendable {
+    /// A reply Fether understands: version `0x02` and both CRCs valid.
+    case accepted(DSStatus)
+    /// Well formed as far as can be told, but not this protocol generation (version byte other
+    /// than `0x02`, or valid CRCs around a tag body that does not frame). Never acted on.
+    case unsupported(versionByte: UInt8)
+    /// Damaged or not a status packet at all: too short, or a bad CRC under version `0x02`.
+    case corrupt
+
+    public var accepted: DSStatus? {
+        if case let .accepted(s) = self { return s }
+        return nil
+    }
+}
+
 /// A robot reply (UDP 1110, robot -> DS).
 public struct DSStatus: Equatable, Sendable {
     public var sequence: UInt16
@@ -204,12 +220,24 @@ public struct DSStatus: Equatable, Sendable {
         return mode == .auto ? .auto : .teleop
     }
 
-    /// Parses and checks both CRCs. Nil for anything malformed.
-    public static func parse(_ b: [UInt8]) -> DSStatus? {
-        guard b.count >= 24, b[2] == 0x02 else { return nil }
-        guard DSWire.readLE32(b, 20) == DSWire.crc32c(b[0..<20]),
-              DSWire.readLE32(b, 16) == DSWire.crc32c(b[24...]),
-              let tags = DSWire.tags(b[24...]) else { return nil }
+    /// Parses and checks both CRCs. Nil for anything that is not an accepted reply; use
+    /// `classify` to tell an unsupported protocol from a corrupt packet.
+    public static func parse(_ b: [UInt8]) -> DSStatus? { classify(b).accepted }
+
+    /// Sorts one datagram into accepted, unsupported (well-formed but not this protocol
+    /// generation) or corrupt. Silence (no datagram at all) is the caller's to notice.
+    ///
+    /// - Version byte (2) other than `0x02`: unsupported. A later generation may also move the
+    ///   CRC fields, so nothing else about such a packet can be trusted.
+    /// - Version `0x02` with a bad CRC or a packet too short: corrupt (damage, or not a robot).
+    /// - Version `0x02` and both CRCs valid, but a tag body that does not frame: unsupported.
+    public static func classify(_ b: [UInt8]) -> DSStatusParse {
+        guard b.count >= 3 else { return .corrupt }
+        guard b[2] == 0x02 else { return .unsupported(versionByte: b[2]) }
+        guard b.count >= 24,
+              DSWire.readLE32(b, 20) == DSWire.crc32c(b[0..<20]),
+              DSWire.readLE32(b, 16) == DSWire.crc32c(b[24...]) else { return .corrupt }
+        guard let tags = DSWire.tags(b[24...]) else { return .unsupported(versionByte: b[2]) }
         var s = DSStatus(sequence: UInt16(b[0]) << 8 | UInt16(b[1]), control: b[3], status: b[4],
                          programControl: b[15])
         for (id, p) in tags {
@@ -223,7 +251,7 @@ public struct DSStatus: Equatable, Sendable {
             default: break
             }
         }
-        return s
+        return .accepted(s)
     }
 
     init(sequence: UInt16, control: UInt8, status: UInt8, programControl: UInt8) {

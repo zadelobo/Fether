@@ -175,6 +175,7 @@ private struct StateHeadline: View {
         switch model.glow {
         case .offline: return "Not connected to \(model.host)"
         case .connecting: return "Reaching \(model.host)…"
+        case .mismatch: return AppModel.protocolMismatchMessage
         case .disabled: return "\(model.mode.title) ready"
         case .pending: return "Waiting for the robot to confirm \(model.mode.title.lowercased())"
         case .enabled: return "Running \(model.mode.title.lowercased())"
@@ -258,6 +259,7 @@ private struct RobotReadout: View {
         switch model.connection {
         case .disconnected: return "Offline"
         case .connecting: return "Connecting"
+        case .protocolMismatch: return "Wrong Protocol"
         case let .connected(rtt): return rtt.map { String(format: "Live · %.0f ms", max($0, 1)) } ?? "Live"
         }
     }
@@ -440,6 +442,8 @@ struct TroubleshootingSheet: View {
                          "Close the official Driver Station first: a Systemcore listens to one at a time. If another sender was active, the robot ignores this phone until that one has been silent for 5 seconds.")
 
                     group("The robot")
+                    item("\"Wrong Protocol\"",
+                         "The robot answers, but in a different Driver Station protocol than this version of Fether speaks. FIRST requires the Driver Station, robot image and WPILib to share a Year.Major (2027.1.x with 2027.1.x), so update Fether, or the robot image and WPILib, to match. Fether never enables a robot it can't read.")
                     item("\"No Robot Code\"",
                          "The robot program isn't running: it crashed or is still starting. The Log tab shows its output, including tracebacks.")
                     item("Enabled, but nothing moves",

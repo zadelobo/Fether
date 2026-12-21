@@ -92,6 +92,17 @@ struct StatusCluster: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }
+            if model.glow == .mismatch {
+                GridRow {
+                    Text(AppModel.protocolMismatchMessage)
+                        .font(.fetherCaption)
+                        .foregroundStyle(Theme.amber)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .gridCellColumns(3)
+                }
+            }
             GridRow {
                 // Room for the box it wears while the name is hidden.
                 NetworkLine()

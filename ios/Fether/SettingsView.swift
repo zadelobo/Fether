@@ -141,6 +141,7 @@ struct SettingsTab: View {
                     Plate {
                         ReadoutRow(label: "App") { value(appVersion) }
                         Rule()
+                        robotVersionRows
                         ReadoutRow(label: "Protocol") { value("FRC Driver Station 2027") }
                         Rule()
                         ReadoutRow(label: "Ports") { value("UDP 1110 · TCP 1740") }
@@ -208,6 +209,21 @@ struct SettingsTab: View {
 
     /// Served by the adoption counter worker (worker/index.js); the same URL goes in App Store Connect.
     static let privacyPolicy = URL(string: "https://fether.zadelobo.com/privacy")!
+
+    /// What the robot reports about itself (image, WPILib), shown only while it answers.
+    /// Display only: Fether never decides anything from it.
+    @ViewBuilder private var robotVersionRows: some View {
+        let versions = model.connection.isConnected ? model.robotVersions : []
+        if versions.isEmpty {
+            ReadoutRow(label: "Robot") { value("--") }
+            Rule()
+        } else {
+            ForEach(versions, id: \.name) { v in
+                ReadoutRow(label: v.name.isEmpty ? "Robot" : v.name) { value(v.version).lineLimit(1).minimumScaleFactor(0.6) }
+                Rule()
+            }
+        }
+    }
 
     private var appVersion: String {
         let info = Bundle.main.infoDictionary

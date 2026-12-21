@@ -58,4 +58,29 @@ final class DSConsoleTests: XCTestCase {
         XCTAssertEqual(d.accept(.report(seq: 4, isError: true, code: 1, details: "bad", location: "robot.py:3", callStack: ""))?.1,
                        "bad (robot.py:3)")
     }
+
+    /// Tag 0x1c, from the capture: `[bus 31][device 0][len]"Robot Controller"[len]"limelightosr-..."`.
+    func testParsesCapturedVersionInfo() throws {
+        var versions: [DSConsoleMessage] = []
+        var reader = DSFrameReader()
+        for f in fixtures.consoleFrames where f.direction == "robotToDS" {
+            versions += reader.append(DSProtocolTests.bytes(f.hex)).compactMap(DSConsoleMessage.parse).filter {
+                if case .version = $0 { return true }; return false
+            }
+        }
+        XCTAssertEqual(versions, [.version(bus: 31, device: 0, name: "Robot Controller", version: "limelightosr-2027.0.0-beta15")])
+        // Display only: it never becomes a log line.
+        var d = DSConsoleDeduper()
+        XCTAssertNil(try d.accept(XCTUnwrap(versions.first)))
+    }
+
+    func testMalformedVersionInfoIsIgnored() {
+        let good: [UInt8] = [0x1c, 31, 0, 0, 0, 0, 1, 0x41, 2, 0x31, 0x32]
+        XCTAssertEqual(DSConsoleMessage.parse(good), .version(bus: 31, device: 0, name: "A", version: "12"))
+        XCTAssertEqual(DSConsoleMessage.parse(Array(good.dropLast())), .other(tag: 0x1c), "version cut short")
+        XCTAssertEqual(DSConsoleMessage.parse(good + [0]), .other(tag: 0x1c), "trailing bytes")
+        XCTAssertEqual(DSConsoleMessage.parse([0x1c, 31, 0, 0]), .other(tag: 0x1c))
+        XCTAssertEqual(DSConsoleMessage.parse([0x1c]), .other(tag: 0x1c))
+        XCTAssertEqual(DSConsoleMessage.parse([0x1c, 31, 0, 0, 0, 0, 200, 0x41]), .other(tag: 0x1c), "name runs past the end")
+    }
 }

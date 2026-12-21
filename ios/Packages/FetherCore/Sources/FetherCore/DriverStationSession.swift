@@ -5,6 +5,14 @@ import Glibc
 import Darwin
 #endif
 
+/// One of the robot's published versions (console tag 0x1c, bus 31 device 0), e.g. name
+/// "Robot Controller", version "limelightosr-2027.0.0-beta15". For display only.
+public struct RobotVersion: Equatable, Sendable {
+    public var name: String
+    public var version: String
+    public init(name: String, version: String) { self.name = name; self.version = version }
+}
+
 /// The phone as the robot's Driver Station: a 50 Hz control loop on UDP 1110 (enable, mode and
 /// one Xbox-style joystick), robot status from the replies, and the robot's console over TCP 1740.
 ///
@@ -23,6 +31,11 @@ public final class DriverStationSession: @unchecked Sendable {
     /// Enabled is only sent if a reply arrived at most this long ago.
     public static let enableWindow: TimeInterval = 0.25
     static let timeTagInterval: Int64 = 500_000
+    /// Replies that are all of an unsupported protocol, for this long with none accepted and at
+    /// least `mismatchMinReplies` of them, make the state `.protocolMismatch`. A stray datagram
+    /// or a burst of noise cannot reach either bar.
+    public static let mismatchWindow: TimeInterval = 1.0
+    public static let mismatchMinReplies = 10
     /// The local UDP port. MrcCommDaemon treats a packet from a different source port as a
     /// second Driver Station and ignores it until the first has been silent for 5 s, so a
     /// fixed port lets a restarted session (app back in the foreground) take over at once.
@@ -39,12 +52,20 @@ public final class DriverStationSession: @unchecked Sendable {
     public var onStatus: (@Sendable (DSStatus) -> Void)?
     /// New robot console lines (prints, warnings, errors, alerts), once each; called on `queue`.
     public var onConsole: (@Sendable (LogLevel, String) -> Void)?
+    /// The robot's published versions, whenever they change, in the order first seen; called on
+    /// `queue`. Display only: nothing in the session acts on them.
+    public var onRobotVersions: (@Sendable ([RobotVersion]) -> Void)?
     /// Diagnostics; called on `queue`.
     public var onLog: (@Sendable (String) -> Void)?
 
     public private(set) var state: ConnectionState = .disconnected
     /// The last reply, for diagnostics and tests.
     public private(set) var lastStatus: DSStatus?
+    /// Datagrams of an unsupported protocol, and corrupt ones, since `start()`; for diagnostics
+    /// and tests. Neither is ever acted on.
+    public private(set) var robotVersions: [RobotVersion] = []
+    public private(set) var unsupportedReplies = 0
+    public private(set) var corruptReplies = 0
 
     private var host: String
     private let descriptors: [DSJoystickDescriptor]
@@ -60,6 +81,9 @@ public final class DriverStationSession: @unchecked Sendable {
     private var sequence: UInt16 = 0
     private var lastTimeTag: Int64 = -(1 << 40)
     private var lastReplyAt: Int64?
+    private var unsupportedSince: Int64?
+    private var lastUnsupportedAt: Int64?
+    private var unsupportedRun = 0
     private var rttMillis: Double?
     private var latch = NeutralLatch()
     private var deduper = DSConsoleDeduper()
@@ -115,6 +139,8 @@ public final class DriverStationSession: @unchecked Sendable {
                 closeUDP()
                 console?.stop(); console = nil
                 lastReplyAt = nil
+                clearUnsupportedRun()
+                robotVersions = []
                 setState(.disconnected)
             }
             completion?()
@@ -154,6 +180,11 @@ public final class DriverStationSession: @unchecked Sendable {
             setState(.connecting)
             address = nil // the robot may have moved (DHCP, network change)
         }
+        if state == .protocolMismatch, let last = lastUnsupportedAt, now - last > Int64(Self.statusTimeout * 1e6) {
+            // The unsupported replies stopped: that is silence again, not a mismatch.
+            clearUnsupportedRun()
+            setState(.connecting)
+        }
         guard address != nil else { resolve(now: now); return }
         let fresh = lastReplyAt.map { now - $0 <= Int64(Self.enableWindow * 1e6) } ?? false
         let c = control.current
@@ -180,8 +211,20 @@ public final class DriverStationSession: @unchecked Sendable {
     }
 
     private func handleReply(_ bytes: [UInt8]) {
-        guard active, let s = DSStatus.parse(bytes) else { return }
+        guard active else { return }
         let now = MonotonicClock.nowMicros()
+        let s: DSStatus
+        switch DSStatus.classify(bytes) {
+        case let .accepted(accepted):
+            s = accepted
+        case let .unsupported(versionByte):
+            noteUnsupported(versionByte: versionByte, now: now)
+            return
+        case .corrupt:
+            corruptReplies += 1
+            return
+        }
+        clearUnsupportedRun()
         lastReplyAt = now
         defer { lastStatus = s }
         if let e = s.timeEcho, e.echoed > 0, Int64(e.echoed) <= now {
@@ -204,9 +247,52 @@ public final class DriverStationSession: @unchecked Sendable {
         onStatus?(s)
     }
 
+    /// An unsupported reply never touches `lastReplyAt`, so enabling (which needs a fresh
+    /// accepted reply) stays impossible. A long enough run of them, with no accepted reply in
+    /// between, is reported as `.protocolMismatch` instead of looking like a missing robot.
+    private func noteUnsupported(versionByte: UInt8, now: Int64) {
+        unsupportedReplies += 1
+        unsupportedRun += 1
+        lastUnsupportedAt = now
+        if unsupportedSince == nil { unsupportedSince = now }
+        guard !state.isConnected, state != .protocolMismatch, let since = unsupportedSince,
+              unsupportedRun >= Self.mismatchMinReplies,
+              now - since >= Int64(Self.mismatchWindow * 1e6) else { return }
+        onLog?("robot replies use an unsupported protocol (version byte 0x\(String(versionByte, radix: 16)))")
+        setState(.protocolMismatch)
+    }
+
+    private func clearUnsupportedRun() {
+        unsupportedSince = nil
+        lastUnsupportedAt = nil
+        unsupportedRun = 0
+    }
+
     private func handleConsole(_ m: DSConsoleMessage) {
+        if case let .version(bus, device, name, version) = m {
+            noteVersion(bus: bus, device: device, name: name, version: version)
+            return
+        }
         guard active, let (level, text) = deduper.accept(m) else { return }
         onConsole?(level, text)
+    }
+
+    /// Only versions published "without a bus or device identifier" (bus 31, device 0) are kept:
+    /// the device id's byte order is unproven. Text is capped and stripped of control characters.
+    private func noteVersion(bus: UInt8, device: UInt32, name: String, version: String) {
+        guard active, bus == 31, device == 0 else { return }
+        func clean(_ t: String) -> String {
+            String(String.UnicodeScalarView(t.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7f }).prefix(64))
+        }
+        let v = RobotVersion(name: clean(name), version: clean(version))
+        guard !v.name.isEmpty || !v.version.isEmpty else { return }
+        if let i = robotVersions.firstIndex(where: { $0.name == v.name }) {
+            guard robotVersions[i] != v else { return }
+            robotVersions[i] = v
+        } else {
+            robotVersions.append(v)
+        }
+        onRobotVersions?(robotVersions)
     }
 
     private func setState(_ s: ConnectionState) {

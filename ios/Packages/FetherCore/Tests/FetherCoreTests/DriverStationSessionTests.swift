@@ -14,6 +14,9 @@ final class FakeRobot: @unchecked Sendable {
     var consoleIn: [UInt8] = []
     var replying = true
     var codeRunning = true
+    /// How replies are damaged, if at all (a robot of another protocol generation, or noise).
+    enum ReplyMode { case normal, unsupportedVersion, corruptCRC }
+    var replyMode = ReplyMode.normal
     var consoleClient: Int32 = -1
     let udp: Int32
     let tcp: Int32
@@ -79,13 +82,18 @@ final class FakeRobot: @unchecked Sendable {
             }
             guard n > 0 else { return }
             let p = Array(buf[0..<n])
-            lock.lock(); received.append(p); let reply = replying; let code = codeRunning; lock.unlock()
+            lock.lock(); received.append(p); let reply = replying; let code = codeRunning; let mode = replyMode; lock.unlock()
             guard reply else { continue }
             var echo: UInt64?
             if let tags = DSWire.tags(p[32...]), let t = tags.first(where: { $0.id == 0x32 }) {
                 echo = DSWire.readBE(t.payload, t.payload.startIndex)
             }
-            let s = Self.status(sequence: UInt16(p[0]) << 8 | UInt16(p[1]), control: p[3], echo: echo, codeRunning: code)
+            var s = Self.status(sequence: UInt16(p[0]) << 8 | UInt16(p[1]), control: p[3], echo: echo, codeRunning: code)
+            switch mode {
+            case .normal: break
+            case .unsupportedVersion: s[2] = 0x03 // another generation: version byte is not 0x02
+            case .corruptCRC: s[s.count - 1] ^= 0x01 // body CRC no longer matches
+            }
             _ = s.withUnsafeBytes { b in
                 withUnsafePointer(to: &from) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                     sendto(udp, b.baseAddress, b.count, 0, $0, len)
@@ -115,6 +123,8 @@ final class FakeRobot: @unchecked Sendable {
 
     func setReplying(_ r: Bool) { lock.lock(); replying = r; lock.unlock() }
     func setCodeRunning(_ r: Bool) { lock.lock(); codeRunning = r; lock.unlock() }
+    func setReplyMode(_ m: ReplyMode) { lock.lock(); replyMode = m; lock.unlock() }
+    func sync<T>(_ body: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return body() }
     var packets: [[UInt8]] { lock.lock(); defer { lock.unlock() }; return received }
     var console: [UInt8] { lock.lock(); defer { lock.unlock() }; return consoleIn }
 
@@ -139,6 +149,9 @@ final class DriverStationSessionTests: XCTestCase {
         func add(_ l: LogLevel, _ t: String) { lock.lock(); console.append((l, t)); lock.unlock() }
         var lines: [String] { lock.lock(); defer { lock.unlock() }; return console.map(\.1) }
         var connected: Bool { lock.lock(); defer { lock.unlock() }; return states.last?.isConnected ?? false }
+        var last: ConnectionState? { lock.lock(); defer { lock.unlock() }; return states.last }
+        var sawMismatch: Bool { lock.lock(); defer { lock.unlock() }; return states.contains(.protocolMismatch) }
+        var sawConnected: Bool { lock.lock(); defer { lock.unlock() }; return states.contains(where: \.isConnected) }
     }
 
     func wait(_ what: String, timeout: TimeInterval = 3, _ cond: () -> Bool) {
@@ -290,5 +303,120 @@ final class DriverStationSessionTests: XCTestCase {
         let done = expectation(description: "suspended")
         s.suspend { done.fulfill() }
         wait(for: [done], timeout: 2)
+    }
+
+    // MARK: Protocol mismatch
+
+    /// Real silence stays "connecting": no replies, no mismatch, never enabled on the wire.
+    func testSilenceIsNotAMismatch() {
+        let robot = FakeRobot(); defer { robot.close() }
+        robot.setReplying(false)
+        let rec = Recorder()
+        let s = makeSession(robot, rec)
+        s.start()
+        s.control.set(ControlState(mode: .teleop, enabled: true))
+        Thread.sleep(forTimeInterval: DriverStationSession.mismatchWindow + 0.6)
+        XCTAssertEqual(rec.last, .connecting)
+        XCTAssertFalse(rec.sawMismatch)
+        XCTAssertFalse(robot.packets.isEmpty)
+        XCTAssertFalse(robot.packets.contains(where: enabledBit))
+        XCTAssertEqual(s.sync { s.unsupportedReplies + s.corruptReplies }, 0)
+        let done = expectation(description: "suspended")
+        s.suspend { done.fulfill() }
+        wait(for: [done], timeout: 2)
+    }
+
+    /// A robot that answers with another protocol generation is reported as such, is never
+    /// connected, and never gets Enabled, even with enable requested the whole time.
+    func testUnsupportedRepliesReportMismatchAndNeverEnable() {
+        let robot = FakeRobot(); defer { robot.close() }
+        robot.setReplyMode(.unsupportedVersion)
+        let rec = Recorder()
+        let s = makeSession(robot, rec)
+        s.start()
+        s.control.set(ControlState(mode: .teleop, enabled: true))
+        wait("protocol mismatch", timeout: 4) { rec.last == .protocolMismatch }
+        Thread.sleep(forTimeInterval: 0.3)
+        XCTAssertFalse(rec.sawConnected)
+        XCTAssertFalse(s.sync { s.state.isConnected })
+        XCTAssertGreaterThanOrEqual(s.sync { s.unsupportedReplies }, DriverStationSession.mismatchMinReplies)
+        XCTAssertEqual(s.sync { s.corruptReplies }, 0)
+        XCTAssertNil(s.sync { s.lastStatus })
+        XCTAssertFalse(robot.packets.isEmpty)
+        XCTAssertFalse(robot.packets.contains(where: enabledBit), "Enabled went out to a robot whose replies are not accepted")
+        let done = expectation(description: "suspended")
+        s.suspend { done.fulfill() }
+        wait(for: [done], timeout: 2)
+    }
+
+    /// Corrupt replies (bad CRC) look like noise, not a protocol generation: still "connecting".
+    func testCorruptRepliesAreNotAMismatchAndNeverEnable() {
+        let robot = FakeRobot(); defer { robot.close() }
+        robot.setReplyMode(.corruptCRC)
+        let rec = Recorder()
+        let s = makeSession(robot, rec)
+        s.start()
+        s.control.set(ControlState(mode: .teleop, enabled: true))
+        Thread.sleep(forTimeInterval: DriverStationSession.mismatchWindow + 0.6)
+        XCTAssertEqual(rec.last, .connecting)
+        XCTAssertFalse(rec.sawMismatch)
+        XCTAssertFalse(rec.sawConnected)
+        XCTAssertGreaterThan(s.sync { s.corruptReplies }, 0)
+        XCTAssertEqual(s.sync { s.unsupportedReplies }, 0)
+        XCTAssertFalse(robot.packets.contains(where: enabledBit))
+        let done = expectation(description: "suspended")
+        s.suspend { done.fulfill() }
+        wait(for: [done], timeout: 2)
+    }
+
+    /// The mismatch is not sticky: when replies stop it is silence again, and when the robot
+    /// speaks the protocol the session connects, disabled, until the driver enables.
+    func testMismatchClearsWhenRepliesStopOrBecomeSupported() {
+        let robot = FakeRobot(); defer { robot.close() }
+        robot.setReplyMode(.unsupportedVersion)
+        let rec = Recorder()
+        let s = makeSession(robot, rec)
+        s.start()
+        wait("protocol mismatch", timeout: 4) { rec.last == .protocolMismatch }
+        robot.setReplying(false)
+        wait("back to connecting") { rec.last == .connecting }
+        robot.setReplyMode(.normal)
+        robot.setReplying(true)
+        wait("connected") { rec.connected }
+        Thread.sleep(forTimeInterval: 0.2)
+        XCTAssertFalse(s.control.current.enabled)
+        XCTAssertFalse(robot.packets.suffix(5).contains(where: enabledBit))
+        let done = expectation(description: "suspended")
+        s.suspend { done.fulfill() }
+        wait(for: [done], timeout: 2)
+    }
+
+    /// Version info from the robot is collected for display, from bus 31 device 0 only, and
+    /// changes nothing about the connection or enabling.
+    func testRobotVersionsAreCollectedForDisplayOnly() {
+        let robot = FakeRobot(); defer { robot.close() }
+        let rec = Recorder()
+        let s = makeSession(robot, rec)
+        s.start()
+        wait("connected") { rec.connected }
+        wait("console client") { robot.sync { robot.consoleClient >= 0 } }
+        func versionFrame(bus: UInt8, device: UInt32, _ name: String, _ version: String) -> [UInt8] {
+            var p: [UInt8] = [0x1c, bus]
+            DSWire.appendBE(device, to: &p)
+            p += [UInt8(name.utf8.count)] + Array(name.utf8) + [UInt8(version.utf8.count)] + Array(version.utf8)
+            return [UInt8(p.count >> 8), UInt8(p.count & 0xff)] + p
+        }
+        robot.sendConsole(versionFrame(bus: 31, device: 0, "Robot Controller", "limelightosr-2027.1.0") // image
+                          + versionFrame(bus: 2, device: 7, "Talon", "26.1")                          // a CAN device: not shown
+                          + versionFrame(bus: 31, device: 0, "WPILib", "2027.1.0 (Python)\u{7}"))      // control char stripped
+        wait("versions") { s.sync { s.robotVersions.count } == 2 }
+        XCTAssertEqual(s.sync { s.robotVersions }, [RobotVersion(name: "Robot Controller", version: "limelightosr-2027.1.0"),
+                                                    RobotVersion(name: "WPILib", version: "2027.1.0 (Python)")])
+        XCTAssertTrue(rec.connected)
+        XCTAssertEqual(rec.lines, [], "version info is not a log line")
+        let done = expectation(description: "suspended")
+        s.suspend { done.fulfill() }
+        wait(for: [done], timeout: 2)
+        XCTAssertEqual(s.sync { s.robotVersions }, [])
     }
 }

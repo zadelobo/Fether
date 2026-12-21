@@ -52,12 +52,14 @@ enum Glow: Equatable {
     case pending
     /// Robot reports it is running the requested mode.
     case enabled
+    /// The host answers, but in a protocol generation Fether does not speak. Not linked.
+    case mismatch
 
     var color: Color {
         switch self {
         case .offline, .connecting: return Theme.blue
         case .disabled: return Theme.scarlet
-        case .pending: return Theme.amber
+        case .pending, .mismatch: return Theme.amber
         case .enabled: return Theme.green
         }
     }
@@ -69,12 +71,13 @@ enum Glow: Equatable {
         case .disabled: return "Disabled"
         case .pending: return "Enabling"
         case .enabled: return "Enabled"
+        case .mismatch: return "Wrong Protocol"
         }
     }
 
     var mark: StationState {
         switch self {
-        case .offline: return .fault
+        case .offline, .mismatch: return .fault
         case .connecting, .pending: return .waiting
         case .disabled: return .idle
         case .enabled: return .holds
@@ -168,6 +171,8 @@ final class AppModel {
     private(set) var robotState: RobotState?
     /// False when the robot replies but no robot program is running.
     private(set) var robotCodeRunning = true
+    /// The versions the robot publishes on its console (image, WPILib), for Settings. Display only.
+    private(set) var robotVersions: [RobotVersion] = []
     /// Robot battery in volts, from the robot's replies; nil until it reports one.
     private(set) var robotBattery: Double?
     /// True once the driver has enabled in this app session; hides the gesture caption.
@@ -175,11 +180,15 @@ final class AppModel {
 
     var canEnable: Bool { connection.isConnected }
 
+    /// Shown when the robot's replies are all of a protocol generation Fether does not speak.
+    static let protocolMismatchMessage = "Robot speaks a different protocol. Update Fether or the robot image."
+
     var glow: Glow {
         if let preview = DebugPreview.glow { return preview }
         switch connection {
         case .disconnected: return .offline
         case .connecting: return .connecting
+        case .protocolMismatch: return .mismatch
         case .connected:
             guard enabled else { return .disabled }
             let honoring: Bool
@@ -469,6 +478,9 @@ final class AppModel {
                 if DebugPreview.glow == nil, self.glow == .enabled { self.wifi.rememberDriven() }
             }
         }
+        s.onRobotVersions = { [weak self] versions in
+            Task { @MainActor in self?.robotVersions = versions }
+        }
         s.onConsole = { [weak self] level, text in
             Task { @MainActor in self?.log.appendRobot(level, text) }
         }
@@ -484,6 +496,7 @@ final class AppModel {
         robotState = nil
         robotCodeRunning = true
         robotBattery = nil
+        robotVersions = []
         if isActive {
             session = makeSession()
             connectingSince = Date()
@@ -493,6 +506,7 @@ final class AppModel {
 
     private func apply(_ state: ConnectionState) {
         let wasConnected = connection.isConnected
+        let previous = connection
         connection = state
         switch state {
         case .connected:
@@ -506,6 +520,10 @@ final class AppModel {
             }
         case .connecting:
             if connectingSince == nil { connectingSince = Date() }
+        case .protocolMismatch:
+            // The host replies, so this is not a network problem: no local-network hint.
+            connectingSince = nil
+            if previous != .protocolMismatch { logApp(.warn, Self.protocolMismatchMessage) }
         case .disconnected:
             connectingSince = nil
         }

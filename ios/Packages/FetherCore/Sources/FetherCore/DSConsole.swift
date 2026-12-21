@@ -7,7 +7,8 @@ import Foundation
 // DS -> robot:  0xfe hello (no payload, first on connect: turns on alerts and version info),
 //               0x12 joystick descriptors, 0x1b 0x02 every 10 s (meaning inferred: liveness).
 // Robot -> DS:  0x0c print, 0x0b warning/error, 0x17 alert text, 0x18 alert state,
-//               0x19 alert name, 0x1a terminal control text, 0x1c version info, 0x13, 0x15.
+//               0x19 alert name, 0x1a terminal control text, 0x1c version info (display only,
+//               see `DSConsoleMessage.version`), 0x13, 0x15.
 
 /// One joystick as robot code sees it before any data arrives: `isGamepad`, the WPILib
 /// `GenericHID.HIDType` number, a `SupportedOutputs` bitmask and a name.
@@ -81,6 +82,10 @@ public enum DSConsoleMessage: Equatable, Sendable {
     case report(seq: UInt16, isError: Bool, code: Int32, details: String, location: String, callStack: String)
     /// Alert text (WPILib's own "Joystick axis ... not available" and the like), keyed by alert id.
     case alert(id: UInt64, text: String)
+    /// Version info (tag 0x1c), the robot's `MRC_Reporting_PublishVersion` records: bus 31 and
+    /// device 0 for a version "without a bus or device identifier", e.g. "Robot Controller" /
+    /// "limelightosr-2027.0.0-beta15". For display only: nothing in Fether acts on it.
+    case version(bus: UInt8, device: UInt32, name: String, version: String)
     case other(tag: UInt8)
 
     public static func parse(_ m: [UInt8]) -> DSConsoleMessage? {
@@ -108,6 +113,17 @@ public enum DSConsoleMessage: Equatable, Sendable {
         case 0x17:
             guard m.count >= 9, let id: UInt64 = DSWire.readBE(b, 1) else { return nil }
             return .alert(id: id, text: text(m[9...]))
+        case 0x1c:
+            // [u8 bus][u32 device BE][u8 name length][name][u8 version length][version].
+            // Layout from the capture (bus 31, device 0) and mrclib's Reporting.h; the device
+            // id's byte order is unproven (zero in the capture), so only device 0 is displayed.
+            guard m.count >= 7, let device: UInt32 = DSWire.readBE(b, 2) else { return .other(tag: tag) }
+            let nameLength = Int(m[6])
+            guard m.count >= 7 + nameLength + 1 else { return .other(tag: tag) }
+            let versionLength = Int(m[7 + nameLength])
+            guard m.count == 8 + nameLength + versionLength else { return .other(tag: tag) }
+            return .version(bus: m[1], device: device, name: text(m[7..<(7 + nameLength)]),
+                            version: text(m[(8 + nameLength)...]))
         default:
             return .other(tag: tag)
         }
@@ -142,7 +158,7 @@ public struct DSConsoleDeduper: Sendable {
             guard alerts[id] != text else { return nil }
             alerts[id] = text
             return text.isEmpty ? nil : (.warn, text)
-        case .other:
+        case .version, .other:
             return nil
         }
     }

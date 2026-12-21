@@ -104,7 +104,7 @@ struct ContentView: View {
     }
 }
 
-/// DEBUG-only launch arguments for screenshots: `-onboarding` (replay first launch), `-coach` (gesture tutorial), `-previewTour <drive|log|settings|turn>`, `-forceLandscape`, `-previewTab <drive|log|settings>`, `-previewGlow <offline|connecting|disabled|pending|enabled>`, `-noGamepad` (ignore connected controllers; the Simulator always reports one).
+/// DEBUG-only launch arguments for screenshots: `-onboarding` (replay first launch), `-coach` (gesture tutorial), `-previewTour <drive|log|settings|turn>`, `-forceLandscape`, `-previewTab <drive|log|settings>`, `-previewGlow <offline|connecting|disabled|pending|enabled|mismatch>`, `-noGamepad` (ignore connected controllers; the Simulator always reports one).
 enum DebugPreview {
     #if DEBUG
     static let onboarding = ProcessInfo.processInfo.arguments.contains("-onboarding")
@@ -130,6 +130,7 @@ enum DebugPreview {
         case "disabled": return .disabled
         case "pending": return .pending
         case "enabled": return .enabled
+        case "mismatch": return .mismatch
         default: return nil
         }
     }()

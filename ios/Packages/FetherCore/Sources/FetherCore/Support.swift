@@ -3,6 +3,10 @@ import Foundation
 public enum ConnectionState: Equatable, Sendable {
     case disconnected
     case connecting
+    /// Datagrams come back from the host, but every one is of a protocol generation Fether does
+    /// not speak (see `DSStatus.classify`). Never connected, never enabled; real silence stays
+    /// `.connecting`.
+    case protocolMismatch
     /// The robot is answering. `rttMillis` is the latest round-trip sample.
     case connected(rttMillis: Double?)
 

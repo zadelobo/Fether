@@ -153,4 +153,40 @@ final class DSProtocolTests: XCTestCase {
         XCTAssertFalse(s.codeRunning)
     }
 
+
+    /// Silence is the absence of a datagram (the session's job); of the datagrams, an unsupported
+    /// protocol and a corrupt packet get different outcomes, and neither is ever accepted.
+    func testClassifySeparatesUnsupportedFromCorrupt() throws {
+        let good = Self.bytes(try XCTUnwrap(fixtures.statusPackets.first).hex)
+        XCTAssertNotNil(DSStatus.classify(good).accepted)
+
+        // Another generation: the version byte is not 0x02, whatever the rest says.
+        for v: UInt8 in [0x00, 0x01, 0x03, 0xff] {
+            var b = good; b[2] = v
+            XCTAssertEqual(DSStatus.classify(b), .unsupported(versionByte: v))
+            XCTAssertNil(DSStatus.parse(b))
+        }
+        // A different layout can move the CRC fields, so a short one is still unsupported.
+        XCTAssertEqual(DSStatus.classify([0, 1, 0x04]), .unsupported(versionByte: 0x04))
+
+        // Version 0x02 with a damaged CRC, or too short to be a status packet: corrupt.
+        for i in [18, 22, good.count - 1] {
+            var b = good; b[i] ^= 0x01
+            XCTAssertEqual(DSStatus.classify(b), .corrupt, "byte \(i)")
+        }
+        XCTAssertEqual(DSStatus.classify([]), .corrupt)
+        XCTAssertEqual(DSStatus.classify([0, 1]), .corrupt)
+        XCTAssertEqual(DSStatus.classify([0, 0, 0x02] + [UInt8](repeating: 0, count: 7)), .corrupt)
+        var short = Array(good[0..<23]); short[2] = 0x02
+        XCTAssertEqual(DSStatus.classify(short), .corrupt)
+
+        // Valid CRCs around a tag body that does not frame: a layout Fether does not know.
+        let body: [UInt8] = [0x09, 0x33, 0x00]
+        var h = [UInt8](repeating: 0, count: 16)
+        h[2] = 0x02
+        DSWire.appendLE(DSWire.crc32c(body), to: &h)
+        DSWire.appendLE(DSWire.crc32c(h), to: &h)
+        XCTAssertEqual(DSStatus.classify(h + body), .unsupported(versionByte: 0x02))
+        XCTAssertNil(DSStatus.parse(h + body))
+    }
 }
