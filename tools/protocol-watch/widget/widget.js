@@ -1,5 +1,6 @@
 // Fether protocol watch: a daily check of new Driver Station, Systemcore and mrclib releases against Fether's
-// protocol writes data.json. Green: up to date, works with the current versions. Yellow: a minor change, fixed in
+// protocol writes data.json. Green: up to date, works with the current versions. Blue: a merged fix is waiting for
+// the App Store (review or release). Yellow: a minor change, fixed in
 // a PR the check confirms. Orange: a major change, fixed in a PR that needs a physical robot test. Red: a change
 // for which no fix or PR could be made.
 const FULL = { maxWidth: "infinity", maxHeight: "infinity" };
@@ -10,6 +11,7 @@ const system = ({ ground = { light: "#FFFFFF", dark: "#1F1F1F" }, well = { light
 const P = (light, dark) => ({ light, dark });
 const STATES = {
   green: { word: "All clear", lamp: "#34C759", ink: P("#1E7B34", "#34C759"), icon: "check" },
+  blue: { word: "Shipping", lamp: "#4DA3FF", ink: P("#0A5FC2", "#4DA3FF"), icon: "clock" },
   yellow: { word: "Fix ready", lamp: "#FFCC00", ink: P("#7A5C00", "#FFD60A"), icon: "wrench" },
   orange: { word: "Robot test", lamp: "#FF9500", ink: P("#A34A00", "#FF9F0A"), icon: "robot" },
   red: { word: "No fix yet", lamp: "#FF3B30", ink: P("#C4231A", "#FF453A"), icon: "x" },
@@ -22,7 +24,7 @@ const text = v => (typeof v === "string" ? v.trim() : "");
 const ST = s => STATES[s.status] || STATES.none;
 // Finding levels: red, a break or the check could not run; orange, a change Fether should follow; fix, the fix PR.
 const LEVELS = ["red", "orange", "fix"];
-const LETTERS = { g: "green", y: "yellow", o: "orange", r: "red" };
+const LETTERS = { g: "green", b: "blue", y: "yellow", o: "orange", r: "red" };
 
 // The lamp: 1 disc in the status color, its icon says the state on a tinted Home Screen too.
 const lamp = (s, d, z = 20) => ZStack({ width: d, height: d }, Circle({ fill: ST(s).lamp, accentable: true }),
@@ -90,6 +92,7 @@ function issues(s) {
   if (!s.status) return "First check soon";
   if (s.status === "yellow") return "PR ready to merge";
   if (s.status === "orange") return "PR needs robot test";
+  if (s.status === "blue") return "Fix waiting for App Store";
   if (s.status === "green") return "Works with latest";
   const n = s.findings.filter(f => f.level === "red" || f.level === "orange").length;
   return n ? n + " to fix, no PR" : "No fix PR yet";
