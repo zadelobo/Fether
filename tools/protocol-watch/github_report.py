@@ -10,7 +10,9 @@ Colors (see FIXING.md):
 
 Reads the check's status.json (green, or red when a fix is needed) and, with the workflow's GITHUB_TOKEN, looks at
 the open fix PR (branch protocol-watch/...) and pr-status.json, the check run on that PR's branch.
-Writes final.json: status.json plus "github": {"issue", "pr", ...} and the final color.
+Writes final.json: status.json plus "github": {"issue", "pr", ...}, the final color, and "app_store": where the
+fix stands on the App Store, from public traces only (the App Store lookup, the GitHub releases and the
+awaiting-release issues that .github/workflows/release.yml keeps). The App Store Connect key stays with that workflow.
 
     github_report.py report --status status.json [--pr-status pr-status.json] --out final.json
     github_report.py find-pr            prints the open fix PR's branch, or nothing
@@ -29,6 +31,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -36,6 +39,9 @@ REPO = os.environ.get("GITHUB_REPOSITORY", "zadelobo/Fether")
 API = f"https://api.github.com/repos/{REPO}"
 LABEL = "protocol-watch"
 ROBOT_LABEL = "needs-robot-test"
+APP_ID = "6848372530"
+STORE_URL = f"https://apps.apple.com/app/fether-robot-control/id{APP_ID}"
+AWAITING = "awaiting-release"
 RUN_URL = (f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{REPO}/actions/runs/"
            f"{os.environ.get('GITHUB_RUN_ID', '')}")
 
@@ -265,6 +271,51 @@ def tag_issue(issue: dict, labels: list[str], milestone: int | None) -> None:
         gh("PATCH", f"/issues/{issue['number']}", {"milestone": milestone})
 
 
+def vtuple(v: str) -> tuple:
+    """1.0 and 1.0.0 compare equal."""
+    parts = [int(x) for x in re.findall(r"\d+", v or "")][:3]
+    return tuple(parts + [0] * (3 - len(parts)))
+
+
+def app_store() -> dict:
+    """Where Fether stands on the App Store, from what anyone can read: the version the public lookup serves, the
+    newest GitHub release (release.yml marks it submitted, then live), and the issues waiting on a release."""
+    out = {"url": STORE_URL, "live": None, "release": None, "awaiting": [], "pending": False}
+    try:
+        req = urllib.request.Request(f"https://itunes.apple.com/lookup?id={APP_ID}&country=us&t={int(time.time())}",
+                                     headers={"User-Agent": "fether-protocol-watch"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            res = json.loads(r.read()).get("results") or []
+        # Empty when the app is not on sale in the US storefront: nothing is live.
+        out["live"] = {"version": res[0].get("version"), "released_at": res[0].get("currentVersionReleaseDate")} if res else None
+        out["lookup_ok"] = True
+    except Exception as e:
+        out["lookup_ok"] = False
+        out["note"] = f"App Store lookup failed: {e}"[:200]
+    live_v = vtuple(out["live"]["version"]) if out["live"] else None
+    rel = next((r for r in gh("GET", "/releases?per_page=10") or []
+                if not r["draft"] and re.fullmatch(r"v\d+\.\d+(\.\d+)?", r["tag_name"])), None)
+    if rel:
+        body, version = rel.get("body") or "", rel["tag_name"][1:]
+        if live_v is not None and live_v >= vtuple(version):
+            state = "live"  # the lookup serves this version or a newer one
+        elif "<!-- release:store -->" in body:
+            state = "live" if "is live on the" in body else "submitted"
+        else:
+            state = "github"  # a release with no App Store build (v1.0.0 was built from source)
+        out["release"] = {"version": version, "tag": rel["tag_name"], "url": rel["html_url"],
+                          "published_at": rel.get("published_at"), "state": state}
+    for it in gh("GET", f"/issues?state=open&labels={AWAITING}&per_page=100") or []:
+        if "pull_request" in it:
+            continue
+        want = re.findall(r"release:awaiting=([0-9.]+)", thread_text(it["number"], it.get("body")))
+        out["awaiting"].append({"number": it["number"], "url": it["html_url"], "title": it["title"],
+                                "version": max(want, key=vtuple) if want else None})
+    # A merged fix is on main but not yet in the app teams download.
+    out["pending"] = bool(out["awaiting"]) or bool(out["release"] and out["release"]["state"] == "submitted")
+    return out
+
+
 def report(args) -> int:
     status = json.load(open(args.status))
     pr_status = json.load(open(args.pr_status)) if args.pr_status and os.path.exists(args.pr_status) else None
@@ -357,6 +408,10 @@ def report(args) -> int:
                 summary(f"Closed issue #{it['number']}: no longer seen")
     result["issue"] = result["issues"][0] if result["issues"] else None
     final["github"] = result
+    try:
+        final["app_store"] = app_store()
+    except Exception as e:  # never let the App Store side stop the status from publishing
+        final["app_store"] = {"url": STORE_URL, "error": str(e)[:200]}
     json.dump(final, open(args.out, "w"), indent=2)
     summary(f"Status: **{final['status']}**, {final['headline']}")
     return 0
