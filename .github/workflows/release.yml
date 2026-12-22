@@ -1,19 +1,17 @@
 # Ships protocol-watch fixes to the App Store, and closes their issues once the fix is live.
 # See tools/release/README.md.
 #
-# - A merge into main of a protocol-watch/fix-* PR that changes the app (anything under ios/): bump the patch
-#   version (newest of the last v* tag and App Store Connect, 1.0.0 -> 1.0.1), publish the GitHub release
-#   "Fether <version>" tagged v<version> on the merge commit (as v1.0.0), build, sign, upload, and submit for review, released automatically once approved. The PR's issues are labelled
-#   awaiting-release and stay open.
-# - The same merge without an app change: nothing to ship, its issues are closed.
-# - Every two hours, only while a shipped fix waits (an awaiting-release issue, or a release not yet marked live):
-#   ask the public App Store lookup which version is live, close the issues whose fix it carries, and mark that
-#   version's GitHub release live; comment once if App Review rejected it. Otherwise the run stops after one
-#   quick check.
+# - gate: on every push to main. A merged protocol-watch/fix-* PR that changes the app goes on to the release, if the
+#   owner labelled it robot-tested after its last commit. One without an app change closes its issues. Anything else
+#   does nothing. A full release run by hand passes the same gate, for everything since the last release.
+# - release: waits for your approval (the app-store environment), then: version, archive, export and upload, submit
+#   for review, and only then the tag, the GitHub release and the awaiting-release labels. Each finished step is
+#   recorded as a commit status, so "Re-run failed jobs" picks up where it stopped, with the same version.
+# - live: every two hours, only while a shipped fix waits: closes the issues whose fix the App Store serves, and keeps
+#   App Review's answer on the GitHub release.
 # - Run by hand with dry_run (default) to build and sign without uploading or submitting.
 #
-# Needs, in the app-store environment (or as repository secrets): ASC_KEY_P8 (the .p8 key's text),
-# ASC_ISSUER_ID, APPLE_TEAM_ID.
+# The App Store Connect key reaches only the steps that call Apple. No other step of the release job has it.
 name: Release
 
 on:
@@ -27,104 +25,163 @@ on:
         description: Build and sign only; no upload, tag or submission
         type: boolean
         default: true
+      phased:
+        description: Phased release over 7 days (turn off for an urgent fix)
+        type: boolean
+        default: true
+      override_reason:
+        description: Why to ship without the robot-test gate. Written to the GitHub release. Leave empty to use the gate
+        type: string
+        default: ""
 
-permissions:
-  contents: write
-  issues: write
-  pull-requests: read
+permissions: {}
+
+defaults:
+  run:
+    shell: bash # with pipefail, which the default shell lacks: a script piped into tee must still fail
 
 env:
   ASC_APP_ID: "6848372530"
-  ASC_KEY_ID: VYUCJU3KXA
-  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  FETHER_BOT_LOGIN: ${{ vars.FETHER_BOT_LOGIN }}
 
 jobs:
   gate:
-    if: github.event_name == 'push'
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write # to close the issues of a fix that has nothing to ship
+      pull-requests: write # to say on the PR why it is refused
+      statuses: write # to record it for the daily status
     outputs:
-      pr: ${{ steps.gate.outputs.pr }}
-      app: ${{ steps.gate.outputs.app }}
-      issues: ${{ steps.gate.outputs.issues }}
+      release: ${{ steps.push.outputs.release || steps.manual.outputs.release }}
+      pr: ${{ steps.push.outputs.pr }}
+      issues: ${{ steps.push.outputs.issues }}
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Was this a protocol-watch fix merge?
-        id: gate
-        run: python3 tools/release/issues.py gate --sha "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
-      - name: No app change, nothing to ship
-        if: steps.gate.outputs.pr != '' && steps.gate.outputs.app != 'yes'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Was this a protocol-watch fix merge, and was it tested on a robot?
+        id: push
+        if: github.event_name == 'push'
+        run: |
+          python3 tools/release/issues.py gate --sha "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+      - name: Was everything since the last release tested on a robot?
+        id: manual
+        if: github.event_name == 'workflow_dispatch'
         env:
-          PR: ${{ steps.gate.outputs.pr }}
-          ISSUES: ${{ steps.gate.outputs.issues }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          OVERRIDE_REASON: ${{ inputs.override_reason }}
+        run: |
+          python3 tools/release/issues.py gate-manual --sha "$GITHUB_SHA" --dry-run "$DRY_RUN" \
+            --override-reason "$OVERRIDE_REASON" | tee -a "$GITHUB_OUTPUT"
+      - name: No app change, nothing to ship
+        if: steps.push.outputs.pr != '' && steps.push.outputs.app != 'yes'
+        env:
+          PR: ${{ steps.push.outputs.pr }}
+          ISSUES: ${{ steps.push.outputs.issues }}
         run: python3 tools/release/issues.py resolve --pr "$PR" --issues "$ISSUES"
 
   release:
     needs: gate
-    if: >-
-      always() && (
-        (github.event_name == 'push' && needs.gate.outputs.pr != '' && needs.gate.outputs.app == 'yes') ||
-        github.event_name == 'workflow_dispatch')
+    if: needs.gate.outputs.release == 'yes'
     runs-on: macos-15
     environment: app-store
     timeout-minutes: 150
     concurrency:
       group: release
       cancel-in-progress: false
+    permissions:
+      contents: write # the tag and the GitHub release
+      issues: write
+      pull-requests: read
+      statuses: write
     env:
-      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ vars.ASC_KEY_ID || 'VYUCJU3KXA' }}
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
       PR: ${{ needs.gate.outputs.pr }}
       ISSUES: ${{ needs.gate.outputs.issues }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
 
       - name: Tools
         run: |
-          for v in ASC_ISSUER_ID ASC_KEY_P8 TEAM_ID; do [ -n "${!v}" ] || { echo "::error::$v is not set"; exit 1; }; done
           # The newest release Xcode on the runner: App Store uploads must use a current SDK.
           XCODE=$(find /Applications -maxdepth 1 -name 'Xcode_[0-9]*.app' | grep -vi beta | sort -V | tail -1)
           sudo xcode-select -s "$XCODE" && xcodebuild -version
-          brew install xcodegen
-          pip3 install --break-system-packages pyjwt cryptography
-          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          tools/release/install_xcodegen.sh >> "$GITHUB_PATH"
+          pip install -q --require-hashes -r tools/release/requirements.txt
+
+      - name: What an earlier run finished
+        id: before
+        if: env.DRY_RUN != 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/release/issues.py state --sha "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
 
       - name: Version
         id: v
+        env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          VERSION: ${{ steps.before.outputs.version }}
+          BUILD: ${{ steps.before.outputs.build }}
+          STEP: ${{ steps.before.outputs.step }}
         run: |
-          # A re-run keeps the version its merge was already released as.
-          HERE=$(git tag --points-at "$GITHUB_SHA" -l 'v*' --sort=-v:refname | head -1)
           TAG=$(git tag -l 'v*' --sort=-v:refname | head -1)
-          if [ -n "$HERE" ]; then VERSION=${HERE#v}; else VERSION=$(python3 tools/release/asc.py next-version --tag "$TAG"); fi
-          BUILD="${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"; echo "build=$BUILD" >> "$GITHUB_OUTPUT"
-          echo "Releasing Fether $VERSION ($BUILD), after $TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 tools/release/asc.py plan --tag "$TAG" --new-build "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" \
+            --recorded-version "$VERSION" --recorded-build "$BUILD" --recorded-step "$STEP" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
 
-      - name: GitHub release
-        # Tags the merge commit v<version> and publishes "Fether <version>", like v1.0.0, when the merge happens.
-        if: env.DRY_RUN != 'true' && env.PR != ''
-        run: python3 tools/release/issues.py publish --pr "$PR" --issues "$ISSUES" --version "${{ steps.v.outputs.version }}" --sha "$GITHUB_SHA"
+      - name: Record the version
+        if: env.DRY_RUN != 'true' && steps.v.outputs.upload == 'yes'
+        env: &record
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+          BUILD: ${{ steps.v.outputs.build }}
+        run: python3 tools/release/issues.py record --sha "$GITHUB_SHA" --version "$VERSION" --build "$BUILD" --step versioned
 
-      - name: Hold the issues until the fix is live
-        if: env.DRY_RUN != 'true' && env.PR != ''
-        run: python3 tools/release/issues.py hold --pr "$PR" --issues "$ISSUES" --version "${{ steps.v.outputs.version }}"
+      - name: What this ships
+        run: python3 tools/release/issues.py changes --sha "$GITHUB_SHA" --body "$RUNNER_TEMP/changes.md" --whats-new "$RUNNER_TEMP/whats-new.txt"
 
       - name: Archive
+        if: steps.v.outputs.upload == 'yes'
+        env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          VERSION: ${{ steps.v.outputs.version }}
+          BUILD: ${{ steps.v.outputs.build }}
         run: |
+          umask 077; KEY="$RUNNER_TEMP/AuthKey.p8"; trap 'rm -f "$KEY"' EXIT
+          printf '%s\n' "$ASC_KEY_P8" > "$KEY"; unset ASC_KEY_P8
           cd ios && xcodegen
           xcodebuild archive -project Fether.xcodeproj -scheme Fether -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Fether.xcarchive" \
-            -allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -allowProvisioningUpdates -authenticationKeyPath "$KEY" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic \
-            MARKETING_VERSION="${{ steps.v.outputs.version }}" CURRENT_PROJECT_VERSION="${{ steps.v.outputs.build }}"
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD"
 
       - name: Export and upload
+        if: steps.v.outputs.upload == 'yes'
+        env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          DEST="upload"; [ "$DRY_RUN" = true ] && DEST="export"
+          umask 077; KEY="$RUNNER_TEMP/AuthKey.p8"; trap 'rm -f "$KEY"' EXIT
+          printf '%s\n' "$ASC_KEY_P8" > "$KEY"; unset ASC_KEY_P8
+          if [ "$DRY_RUN" = true ]; then DEST="export"; else DEST="upload"; fi
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -139,45 +196,99 @@ jobs:
           PLIST
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Fether.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
-            -allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -allowProvisioningUpdates -authenticationKeyPath "$KEY" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 
-      - name: Tag a hand-run release
-        # A merge was tagged by its GitHub release above; a full release run by hand gets a bare tag.
-        if: env.DRY_RUN != 'true' && env.PR == ''
-        run: |
-          git tag "v${{ steps.v.outputs.version }}" "$GITHUB_SHA" 2>/dev/null || true
-          git push origin "v${{ steps.v.outputs.version }}" || true
+      - name: Record the upload
+        if: env.DRY_RUN != 'true'
+        env: *record
+        run: python3 tools/release/issues.py record --sha "$GITHUB_SHA" --version "$VERSION" --build "$BUILD" --step uploaded
 
       - name: Submit for review
         if: env.DRY_RUN != 'true'
+        env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          VERSION: ${{ steps.v.outputs.version }}
+          BUILD: ${{ steps.v.outputs.build }}
+          PHASED: ${{ github.event_name != 'workflow_dispatch' || inputs.phased }}
         run: |
-          python3 tools/release/asc.py submit --version "${{ steps.v.outputs.version }}" --build "${{ steps.v.outputs.build }}" \
-            --notes "Keeps Fether working with the latest FIRST Driver Station and Systemcore releases."
-          echo "Submitted Fether ${{ steps.v.outputs.version }} for review${PR:+ (fix PR #$PR)}" >> "$GITHUB_STEP_SUMMARY"
+          python3 tools/release/asc.py submit --version "$VERSION" --build "$BUILD" --phased "$PHASED" \
+            --notes-file "$RUNNER_TEMP/whats-new.txt"
+          echo "Submitted Fether $VERSION for review${PR:+ (fix PR #$PR)}" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Remove the key
-        if: always()
-        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
+      - name: Record the submission
+        if: env.DRY_RUN != 'true'
+        env: *record
+        run: python3 tools/release/issues.py record --sha "$GITHUB_SHA" --version "$VERSION" --build "$BUILD" --step submitted
+
+      - name: Tag and GitHub release
+        # Tags the commit v<version> and publishes "Fether <version>".
+        if: env.DRY_RUN != 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+          OVERRIDE_REASON: ${{ inputs.override_reason }}
+        run: |
+          python3 tools/release/issues.py publish --pr "$PR" --issues "$ISSUES" --version "$VERSION" --sha "$GITHUB_SHA" \
+            --changes "$RUNNER_TEMP/changes.md" --override-reason "$OVERRIDE_REASON"
+
+      - name: Hold the issues until the fix is live
+        if: env.DRY_RUN != 'true' && env.PR != ''
+        env: *record
+        run: python3 tools/release/issues.py hold --pr "$PR" --issues "$ISSUES" --version "$VERSION"
+
+      - name: Record the release
+        if: env.DRY_RUN != 'true'
+        env: *record
+        run: python3 tools/release/issues.py record --sha "$GITHUB_SHA" --version "$VERSION" --build "$BUILD" --step released --done
+
+      - name: Record a failure
+        # The daily status turns to "attention" on it.
+        if: (failure() || cancelled()) && env.DRY_RUN != 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/release/issues.py fail --sha "$GITHUB_SHA"
 
   live:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-24.04
-    environment: app-store
-    env:
-      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    timeout-minutes: 10
+    # Its own environment, with a key that only reads, so that app-store can require your approval.
+    environment: app-store-read
+    permissions:
+      contents: write # to mark the GitHub release
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Anything waiting on the App Store?
         # Nothing has shipped since the last check: stop here, quietly.
         id: wait
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: python3 tools/release/issues.py pending | tee -a "$GITHUB_OUTPUT"
-      - name: Close the issues whose fix is live, mark its release live
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: steps.wait.outputs.waiting == 'yes'
+        with:
+          python-version: "3.13"
+      - run: pip install -q --require-hashes -r tools/release/requirements.txt
+        if: steps.wait.outputs.waiting == 'yes'
+      - name: What the App Store serves, and what App Review says
+        id: store
+        if: steps.wait.outputs.waiting == 'yes'
+        env:
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID || 'VYUCJU3KXA' }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
-          set -o pipefail
-          pip3 install -q --break-system-packages pyjwt cryptography
-          python3 tools/release/asc.py store-state | tee "$RUNNER_TEMP/state"
-          . "$RUNNER_TEMP/state"
-          python3 tools/release/issues.py live --version "$live" --review-version "${review_version:-}" --review-state "${review_state:-}"
+          python3 tools/release/asc.py store-state | tee -a "$GITHUB_OUTPUT"
+      - name: Close the issues whose fix is live, mark its release
+        if: steps.wait.outputs.waiting == 'yes'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LIVE: ${{ steps.store.outputs.live }}
+          REVIEW_VERSION: ${{ steps.store.outputs.review_version }}
+          REVIEW_STATE: ${{ steps.store.outputs.review_state }}
+        run: python3 tools/release/issues.py live --version "$LIVE" --review-version "$REVIEW_VERSION" --review-state "$REVIEW_STATE"

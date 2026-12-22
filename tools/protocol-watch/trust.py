@@ -13,6 +13,7 @@ import re
 from typing import Callable, Iterator
 
 HOME = "zadelobo/Fether"
+OWNER = "zadelobo"  # the only person whose robot-tested label counts
 FIX_PREFIX = "protocol-watch/fix-"
 
 
@@ -84,12 +85,12 @@ def markers(text: str, kind: str, value: str = r"[0-9a-f]+") -> list[str]:
     return re.findall(rf"<!--\s*{re.escape(kind)}=({value})\s*-->", text)
 
 
-def defang(text: str) -> str:
+def defang(text: str, keep_refs: bool = False) -> str:
     """Text from upstream, the fixing agent or a PR title, made safe to repeat in our own comments: no hidden
-    markers, no @mentions, and no #12 that GitHub or issues.py would read as a reference."""
+    markers, no @mentions, and no #12 that GitHub or issues.py would read as a reference (unless keep_refs)."""
     text = re.sub(r"<!--", "&lt;!--", text or "")
     text = re.sub(r"@(?=\w)", "@\u200b", text)
-    return re.sub(r"#(?=\d)", "#\u200b", text)
+    return text if keep_refs else re.sub(r"#(?=\d)", "#\u200b", text)
 
 
 # ---------------------------------------------------------------- the release's progress
@@ -112,7 +113,13 @@ def release_state(gh: Gh, sha: str) -> dict | None:
     for s in pages(gh, f"/commits/{sha}/statuses"):  # newest first
         if s.get("context") == RELEASE_CONTEXT and allowed(s.get("creator")):
             fields, _, detail = (s.get("description") or "").partition(" | ")
-            got = dict(re.findall(r"(version|build|step)=(\S+)", fields))
+            got = dict(re.findall(r"(version|build|step)=([\w.-]+)", fields))
             return {"state": s["state"], "version": got.get("version"), "build": got.get("build"), "step": got.get("step"),
                     "detail": detail, "at": s.get("created_at")}
     return None
+
+
+def record_release(gh: Gh, sha: str, state: str, version: str = "", build: str = "", step: str = "", detail: str = "", url: str = "") -> None:
+    fields = " ".join(f"{k}={v}" for k, v in (("version", version), ("build", build), ("step", step)) if v)
+    text = f"{fields} | {detail}" if detail else fields
+    gh("POST", f"/statuses/{sha}", {"state": state, "context": RELEASE_CONTEXT, "description": text[:140], "target_url": url})
