@@ -4,6 +4,21 @@ Things that are unconfirmed or untested, how to check each, and where the code i
 
 Test setup used so far: a Pi 5 Systemcore, Limelight OS 2027.0.0-beta15, RobotPy 2027.0.0a7, reached over Ethernet (`ssh robot`, `robot.local`, link-local 169.254.108.93 on the USB Ethernet adapter). Wheels off the ground for anything that enables.
 
+## Results on Systemcore 2027.1 (2026-12-22)
+
+Setup: the same Pi 5, now on `limelightosr-2027.1.0-beta-release` (271) with the Pi 5 patches, RobotPy 2027.1.0b1 (2026dev branch `robotpy-2027.1`, commit `a75507e`), Phoenix 6 26.70.0a2, wheels up. Run by Claude with `fether-cli`, not the iPhone app, so nothing below is ticked. Logs were read from `mrccomm`, the robot program and NetworkTables.
+
+- **Connect, enable, drive, disable:** work. Measured speed followed the `drive` pattern up to 0.97 m/s, turning up to 0.23 rad/s, and went to 0 on disable. All 12 CAN devices found, no CAN bus errors.
+- **Inputs:** all 28 steps of `--pattern inputs` (sticks, triggers, 10 buttons, 8 D-pad directions) read correctly through `XboxController(0)`, using a print-only robot program.
+- **Fether killed mid-drive:** daemon watchdog after 125 ms, wheels at 0 within about 0.3 s. Robot code saw `is_enabled()` go false about 0.14 s after the watchdog. On 2027.0 that took 5 s, so the README's "5 s window" looks fixed in 2027.1.
+- **`0xfe` hello:** the daemon logs `Unknown Tag 254` once per connection and carries on. A TCP-only probe got identical messages with and without `0xfe`, alerts (`0x17`-`0x19`) and version info (`0x1c`) included. So 2027.1 does not need it; 2027.0 still does. The official Driver Station's own first message is still not captured.
+- **Version info (`0x1c`):** arrives on connect. The `ds-version-handling` session reported "Robot Controller limelightosr-2027.1.0-beta-release" and "WPILib 2027.1.0b1 (Python)".
+- **`0x1c` device number:** big endian is confirmed by nonzero values (`00 00 00 0a` with "CANcoder"). The values seen (2-8, 10-13) run one above the matching CAN IDs, so it is not simply the CAN ID.
+- **Tags not in the README:** `0x1d` = `07eb 0001` (looks like 2027 and 1, so perhaps the protocol or image version), `0x1e` (usage reporting, e.g. "Framework" / "TimedRobot"), `0x16` (8-byte alert ids, seen when robot code restarted; perhaps alert removed). Meanings inferred.
+- **Not tested:** the iPhone app, the official Driver Station, autonomous, driving on the floor.
+
+**Do not use the web OTA with a stock `.llupdate` on this Pi**, as the flashing item below suggests: it replaces a whole system slot and would drop the Pi 5 and CAN patches. Build the image with `systemcore-rpi5-port` and write the card instead.
+
 ## 1. Wrong-protocol handling and robot version display (2026-12-21)
 
 **Branch:** `ds-version-handling` (pushed to origin, commit `1000d82`; not merged into `main`, so `main` has none of this code). Check it out with `git switch ds-version-handling` before testing. Files: `DSProtocol.swift`, `DSConsole.swift`, `DriverStationSession.swift`, `Support.swift`, the app's `AppModel`/`ControllerScreen`/`PanelScreen`/`SettingsView`/`ContentView`, three test files, `README.md`.
