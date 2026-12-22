@@ -1,21 +1,28 @@
 # Daily protocol watch: does Fether on main still speak the robot protocol of the newest
 # FIRST Driver Station, Systemcore image and mrclib? See tools/protocol-watch/README.md.
 #
-# - Runs tools/protocol-watch/check.py --daily (FetherCore tests + conformance against mrclib's
-#   simulated daemon) on main.
-# - Orange or red: if an ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN secret is set, Claude Code
-#   tries a fix as tools/protocol-watch/FIXING.md allows and opens a draft PR. Without one, or when
-#   nothing may be fixed, it opens (or updates) one issue labelled protocol-watch.
-# - Colors: green, Fether works with the current versions; yellow, a fix PR clears the problem in the check
-#   and needs no robot test; orange, a fix PR clears it in the check but needs a physical robot test;
-#   red, a fix is needed and no PR clears it (an issue is opened). See tools/protocol-watch/FIXING.md.
-# - The final status goes to https://fether.zadelobo.com/protocol-status.json, which the iPhone widget reads.
-# Run by hand with "Run workflow"; tick "test" to open and close a test PR and issue.
+# One job per level of trust. Each has only the permissions it needs, on its own runner:
+#
+#   check      runs check.py --daily on main
+#   decide     reads GitHub: is there an open fix PR, and should a fix be attempted (FIXING.md)?
+#   fix        Claude Code writes a patch. Read-only token, no OIDC, no way to push
+#   validate   refuses a patch outside the allowed paths, then grades it with main's own checker
+#   open-pr    pushes the patch as a branch and opens the draft PR. Runs no code from the patch
+#   grade-pr   grades a fix PR that was already open, with main's own checker
+#   report     sets the final color and keeps the issues. Runs whatever happened above
+#   publish    sends the result to https://fether.zadelobo.com/protocol-status.json. The only job with an OIDC token
+#   self-test  "Run workflow" with test ticked: opens and closes a test PR and issue, and publishes nothing
+#
+# Colors: see tools/protocol-watch/FIXING.md. A fix needs an ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN secret.
+# With the variables FETHER_BOT_CLIENT_ID and FETHER_BOT_LOGIN and the secret FETHER_BOT_PRIVATE_KEY, a GitHub App
+# opens the fix PRs, so that CI and the Claude review start on them by themselves.
 name: Protocol watch
 
 on:
   schedule:
-    - cron: "37 11 * * *" # 5:37 Chicago in winter, before the widget's 5:52 run
+    # 45 minutes before the widget's 5:52 run, all year. GitHub can start a scheduled run late, even by hours.
+    - cron: "7 5 * * *"
+      timezone: America/Chicago
   workflow_dispatch:
     inputs:
       test:
@@ -23,148 +30,488 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: write
-  issues: write
-  pull-requests: write
-  id-token: write
+permissions: {}
+
+defaults:
+  run:
+    shell: bash # with pipefail, which the default shell lacks: a script piped into tee must still fail
 
 concurrency:
   group: protocol-watch
   cancel-in-progress: false
 
+env:
+  STATUS_URL: https://fether.zadelobo.com/protocol-status.json
+  FETHER_BOT_LOGIN: ${{ vars.FETHER_BOT_LOGIN }}
+
 jobs:
-  watch:
+  check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      PROTOCOL_WATCH_WORK: ${{ github.workspace }}/../pw-work
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      HAS_CLAUDE: ${{ secrets.ANTHROPIC_API_KEY != '' || secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
-      TEST_MODE: ${{ inputs.test == true }}
-      STATUS_URL: https://fether.zadelobo.com/protocol-status.json
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      status: ${{ steps.check.outputs.status }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || 'main' }}
-          fetch-depth: 0
-
-      - name: Keep a copy of the tools
-        # The fix step may switch the checkout to a fix branch with older tools; later steps use this copy.
-        run: cp -r tools/protocol-watch "$RUNNER_TEMP/pw-tools"
-
-      - name: Swift toolchain cache
-        uses: actions/cache@v4
+          persist-credentials: false
+      - name: Work folder
+        run: echo "PROTOCOL_WATCH_WORK=$RUNNER_TEMP/pw-work" >> "$GITHUB_ENV"
+      - name: Swift toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ github.workspace }}/../pw-work/swift
+          path: ${{ runner.temp }}/pw-work/swift
           key: swift-6.0.3-ubuntu24.04
-
+      - name: mrclib versions
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pw-work/mrclib
+          key: mrclib-${{ hashFiles('tools/protocol-watch/baseline.json', 'tools/protocol-watch/probe_robot.cpp') }}
       - name: Previous status
-        # The last published status carries the history and the last verified versions forward.
+        # The last published status carries the history and the simulated versions forward.
         # The branch is the old home of the status: it is read only until the site has one.
         run: |
-          if curl -fsS --retry 3 -o "$RUNNER_TEMP/prev.json" "$STATUS_URL"; then
-            echo "STATE=--state $RUNNER_TEMP/prev.json" >> "$GITHUB_ENV"
-          elif git fetch -q origin protocol-watch-status 2>/dev/null; then
-            git show FETCH_HEAD:status.json > "$RUNNER_TEMP/prev.json" && echo "STATE=--state $RUNNER_TEMP/prev.json" >> "$GITHUB_ENV"
-          fi
+          mkdir -p "$RUNNER_TEMP/out"
+          curl -fsS --retry 3 -o "$RUNNER_TEMP/out/prev.json" "$STATUS_URL" ||
+            { git fetch -q origin protocol-watch-status && git show FETCH_HEAD:status.json > "$RUNNER_TEMP/out/prev.json"; } ||
+            rm -f "$RUNNER_TEMP/out/prev.json"
 
       - name: Check main
-        run: python3 tools/protocol-watch/check.py --daily $STATE --out "$RUNNER_TEMP/status.json" || { echo "::error::check.py failed"; exit 1; }
-
-      - name: Test PR and issue
-        if: env.TEST_MODE == 'true'
-        run: python3 tools/protocol-watch/github_report.py test --status "$RUNNER_TEMP/status.json"
-
-      - name: Status
-        if: env.TEST_MODE != 'true'
-        id: status
+        id: check
         run: |
-          python3 - "$RUNNER_TEMP/status.json" >> "$GITHUB_OUTPUT" <<'EOF'
-          import json, sys
-          d = json.load(open(sys.argv[1]))
-          print("status=" + d["status"])
-          EOF
+          PREV="$RUNNER_TEMP/out/prev.json"; [ -s "$PREV" ] || PREV=""
+          python3 tools/protocol-watch/check.py --daily ${PREV:+--state "$PREV"} --out "$RUNNER_TEMP/out/status.json"
+          echo "status=$(jq -r .status "$RUNNER_TEMP/out/status.json")" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pw-check
+          path: ${{ runner.temp }}/out/
+      - name: mrclib, for the fixing agent to read
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pw-mrclib
+          path: ${{ runner.temp }}/pw-work/mrclib/
+          if-no-files-found: ignore
+          retention-days: 3
+
+  decide:
+    needs: check
+    if: inputs.test != true && needs.check.outputs.status != 'green'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read # to check out the tools
+      issues: read
+      pull-requests: read
+    outputs:
+      attempt: ${{ steps.attempt.outputs.attempt }}
+      pr: ${{ steps.pr.outputs.pr }}
+      pr_sha: ${{ steps.pr.outputs.pr_sha }}
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pw-check
+          path: ${{ runner.temp }}/pw-check
+      - name: Open fix PR
+        id: pr
+        run: python3 tools/protocol-watch/github_report.py find-pr >> "$GITHUB_OUTPUT"
       - name: Decide whether to attempt a fix
         # No second PR or issue for a problem that an open one already covers.
         id: attempt
-        if: env.TEST_MODE != 'true' && steps.status.outputs.status == 'red'
-        run: echo "attempt=$(python3 "$RUNNER_TEMP/pw-tools/github_report.py" should-attempt --status "$RUNNER_TEMP/status.json" --issues-out "$RUNNER_TEMP/issues.json" | tail -1)" >> "$GITHUB_OUTPUT"
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          python3 tools/protocol-watch/github_report.py should-attempt --status "$RUNNER_TEMP/pw-check/status.json" \
+            --issues-out "$RUNNER_TEMP/out/issues.json" | tee "$RUNNER_TEMP/decide.txt"
+          echo "attempt=$(tail -1 "$RUNNER_TEMP/decide.txt")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pw-decide
+          path: ${{ runner.temp }}/out/
 
-      - name: Robot library files for the fix step
-        if: env.TEST_MODE != 'true' && steps.attempt.outputs.attempt == 'yes'
-        run: mkdir -p .protocol-watch && cp -r "$PROTOCOL_WATCH_WORK/mrclib" .protocol-watch/ 2>/dev/null || true
+  fix:
+    needs: [check, decide]
+    if: needs.decide.outputs.attempt == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    outputs:
+      outcome: ${{ steps.claude.outcome }}
+      patch: ${{ steps.collect.outputs.patch }}
+    env:
+      HAS_CLAUDE: ${{ secrets.ANTHROPIC_API_KEY != '' || secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Work folder
+        run: echo "PROTOCOL_WATCH_WORK=$RUNNER_TEMP/pw-work" >> "$GITHUB_ENV"
+      - name: Swift toolchain (restored only, since a job that runs untrusted code must not write a cache)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pw-work/swift
+          key: swift-6.0.3-ubuntu24.04
+      - name: mrclib versions, restored only for the same reason
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pw-work/mrclib
+          key: mrclib-${{ hashFiles('tools/protocol-watch/baseline.json', 'tools/protocol-watch/probe_robot.cpp') }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pw-check
+          path: ${{ runner.temp }}/pw-check
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pw-decide
+          path: ${{ runner.temp }}/pw-decide
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true # missing when no mrclib could be downloaded
+        with:
+          name: pw-mrclib
+          path: .protocol-watch/mrclib
+      - name: Prompt
+        id: prompt
+        # .protocol-watch is git-ignored, so none of this ends up in the patch.
+        run: |
+          mkdir -p .protocol-watch && cp "$RUNNER_TEMP/pw-check/status.json" .protocol-watch/
+          if [ -d "$RUNNER_TEMP/pw-work/swift/usr/bin" ]; then echo "$RUNNER_TEMP/pw-work/swift/usr/bin" >> "$GITHUB_PATH"; fi
+          git config user.name "claude[bot]" && git config user.email "209825114+claude[bot]@users.noreply.github.com"
+          python3 tools/protocol-watch/github_report.py fix-prompt --status "$RUNNER_TEMP/pw-check/status.json" \
+            --issues "$RUNNER_TEMP/pw-decide/issues.json" --base "$GITHUB_SHA" --out "$RUNNER_TEMP/prompt.md"
+          END="end-$(openssl rand -hex 16)"
+          { echo "text<<$END"; cat "$RUNNER_TEMP/prompt.md"; echo "$END"; } >> "$GITHUB_OUTPUT"
 
       - name: Claude Code fix attempt
         id: claude
-        if: env.TEST_MODE != 'true' && env.HAS_CLAUDE == 'true' && steps.attempt.outputs.attempt == 'yes'
+        if: env.HAS_CLAUDE == 'true'
         continue-on-error: true
-        uses: anthropics/claude-code-action@v1
+        timeout-minutes: 20 # leaves time to keep attempt.md when the session runs long
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # This job's own token, which only reads. Without it the action would ask for OIDC and get a token that writes.
+          github_token: ${{ github.token }}
           # Runs started from a Claude Code session are triggered by the claude bot.
           allowed_bots: claude
-          prompt: |
-            REPO: ${{ github.repository }}
-            The daily protocol watch found that Fether needs a fix for the latest release.
-            Its full result is in ${{ runner.temp }}/status.json (findings, links, report_md), and the
-            downloaded mrclib versions (headers and libMrcLib.so) are under $PROTOCOL_WATCH_WORK/mrclib.
-            The downloaded mrclib versions (headers and libMrcLib.so) are also copied into
-            .protocol-watch/mrclib in this checkout, so you can read them (strings, objdump, nm).
-            Read tools/protocol-watch/FIXING.md and follow it exactly. Always attempt a fix for every
-            finding at level break, change or error, within its hard limits.
-            Work on branch protocol-watch/fix-$(date +%Y%m%d) from main (or push to the open PR whose
-            branch starts with protocol-watch/). After the change, run `swift test` in
-            ios/Packages/FetherCore and
-            `python3 tools/protocol-watch/check.py --daily --out /tmp/after.json`. If both show no red
-            finding and the targeted findings are gone (a docs-only change never counts as a fix),
-            push and open a draft PR into main with `gh pr create --draft`. The PR body starts with the
-            report_md block from status.json, then the evidence, what changed, what is inferred, and
-            what still needs a robot test. ${{ runner.temp }}/issues.json maps each finding to its open
-            issue: add a line "Refs #N" to the PR body for each finding the PR fixes (not "Fixes": the
-            release workflow closes the issue once the fix is live on the App Store).
-            If the change can only be confirmed on a physical robot
-            (any change under ios/, or anything inferred), add the label needs-robot-test
-            (`gh label create needs-robot-test --color d93f0b` if it is missing, then `gh pr edit --add-label`).
-            Whatever happens, write ${{ runner.temp }}/attempt.md: for each finding, what you tried,
-            the result of the tests and check, and why it passed or did not. Keep it under 60 lines.
-            Never merge, never touch main or other branches.
+          prompt: ${{ steps.prompt.outputs.text }}
           claude_args: |
             --max-turns 60
-            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git:*),Bash(gh pr:*),Bash(gh label:*),Bash(strings:*),Bash(objdump:*),Bash(nm:*),Bash(swift:*),Bash(python3:*),Bash(cat:*),Bash(ls:*),Bash(date:*)"
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git add:*),Bash(git commit:*),Bash(git diff:*),Bash(git status:*),Bash(git log:*),Bash(git show:*),Bash(strings:*),Bash(objdump:*),Bash(nm:*),Bash(swift build:*),Bash(swift test:*),Bash(python3 tools/protocol-watch/check.py:*),Bash(cat:*),Bash(ls:*),Bash(date:*)"
+            --disallowedTools "WebFetch,WebSearch,Bash(git push:*),Bash(gh:*),Bash(curl:*)"
 
-      - name: Check the fix PR branch
-        if: env.TEST_MODE != 'true' && steps.status.outputs.status == 'red'
+      - name: Collect the patch and the notes
+        id: collect
+        if: always()
+        # The patch is taken from the local commit, so it is the same whether or not the agent wrote the file itself.
         run: |
-          BR=$(python3 "$RUNNER_TEMP/pw-tools/github_report.py" find-pr)
-          if [ -n "$BR" ]; then
-            git fetch -q origin "$BR" && git worktree add -q "$RUNNER_TEMP/prb" FETCH_HEAD
-            # Check the PR's Fether code with main's checker, so an older branch is judged by today's rules.
-            # Only a PR that changes the checker itself is checked with its own copy.
-            if git diff --quiet "$GITHUB_SHA"...FETCH_HEAD -- tools/protocol-watch/check.py; then
-              CHECKER="$RUNNER_TEMP/pw-tools/check.py"
-            else
-              CHECKER="$RUNNER_TEMP/prb/tools/protocol-watch/check.py"
-            fi
-            python3 "$CHECKER" --daily --repo "$RUNNER_TEMP/prb" $STATE --out "$RUNNER_TEMP/pr-status.json" || true
+          mkdir -p "$RUNNER_TEMP/out"
+          git diff --binary --no-ext-diff --no-textconv "$GITHUB_SHA" HEAD > "$RUNNER_TEMP/out/fix.patch" || true
+          if [ -f .protocol-watch/attempt.md ] && [ ! -L .protocol-watch/attempt.md ]; then
+            head -c 20000 .protocol-watch/attempt.md > "$RUNNER_TEMP/out/attempt.md"
           fi
+          if [ -s "$RUNNER_TEMP/out/fix.patch" ]; then echo patch=yes; else echo patch=no; fi >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pw-fix
+          path: |
+            ${{ runner.temp }}/out/fix.patch
+            ${{ runner.temp }}/out/attempt.md
 
-      - name: Issue and final status
-        if: env.TEST_MODE != 'true'
+  validate:
+    needs: [check, fix]
+    if: needs.fix.outputs.patch == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      open: ${{ steps.result.outputs.open }}
+      clear: ${{ steps.grade.outputs.clear }}
+      tree: ${{ steps.filter.outputs.tree }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Trusted copy of main's tools
+        # check.py takes its trace, baseline and probe_robot.cpp from its own folder, so these judge the patch.
+        run: cp -R tools/protocol-watch "$RUNNER_TEMP/pw-tools" && mkdir -p "$RUNNER_TEMP/out"
+      - name: Work folder
+        run: echo "PROTOCOL_WATCH_WORK=$RUNNER_TEMP/pw-work" >> "$GITHUB_ENV"
+      - name: Swift toolchain (restored only, since a job that runs untrusted code must not write a cache)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pw-work/swift
+          key: swift-6.0.3-ubuntu24.04
+      - name: mrclib versions, restored only for the same reason
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pw-work/mrclib
+          key: mrclib-${{ hashFiles('tools/protocol-watch/baseline.json', 'tools/protocol-watch/probe_robot.cpp') }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pw-check
+          path: ${{ runner.temp }}/pw-check
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pw-fix
+          path: ${{ runner.temp }}/pw-fix
+      - name: Apply the patch to main, if its paths allow
+        id: filter
+        run: |
+          git worktree add -q --detach "$RUNNER_TEMP/patched" "$GITHUB_SHA"
+          python3 "$RUNNER_TEMP/pw-tools/patch_filter.py" --repo "$RUNNER_TEMP/patched" --patch "$RUNNER_TEMP/pw-fix/fix.patch" \
+            --notes "$RUNNER_TEMP/out/validate.md" | tee -a "$GITHUB_OUTPUT"
+      - name: Grade it with main's checker
+        id: grade
+        if: steps.filter.outputs.ok == 'yes'
+        run: |
+          PREV="$RUNNER_TEMP/pw-check/prev.json"; [ -s "$PREV" ] || PREV=""
+          python3 "$RUNNER_TEMP/pw-tools/check.py" --daily --repo "$RUNNER_TEMP/patched" ${PREV:+--state "$PREV"} \
+            --out "$RUNNER_TEMP/out/patch-status.json" || rm -f "$RUNNER_TEMP/out/patch-status.json"
+          python3 "$RUNNER_TEMP/pw-tools/github_report.py" grade --status "$RUNNER_TEMP/out/patch-status.json" \
+            --notes "$RUNNER_TEMP/out/validate.md" | tee -a "$GITHUB_OUTPUT"
+      - name: Open a PR for it?
+        # Yes when it clears the check, or when it changes the checker, which only a person can judge.
+        id: result
         env:
-          CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
-          ATTEMPT_DECISION: ${{ steps.attempt.outputs.attempt }}
-          ATTEMPT_NOTES: ${{ runner.temp }}/attempt.md
-        run: python3 "$RUNNER_TEMP/pw-tools/github_report.py" report --status "$RUNNER_TEMP/status.json" --pr-status "$RUNNER_TEMP/pr-status.json" --out "$RUNNER_TEMP/final.json"
+          OPEN: ${{ steps.filter.outputs.ok == 'yes' && (steps.grade.outputs.clear == 'yes' || steps.filter.outputs.checker == 'yes') }}
+        run: if [ "$OPEN" = true ]; then echo open=yes; else echo open=no; fi >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pw-validate
+          path: ${{ runner.temp }}/out/
 
-      - name: Publish status for the widget
-        # The site's Worker (zadelobo/fether-site, worker/) accepts the PUT only with an OIDC token
-        # from this workflow on main, so runs of it on other branches cannot publish.
-        if: env.TEST_MODE != 'true' && github.ref == 'refs/heads/main'
+  open-pr:
+    needs: [check, decide, fix, validate]
+    if: needs.validate.outputs.open == 'yes' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      sha: ${{ steps.push.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Trusted copy of main's tools
+        # Taken before the patch is applied: nothing from the patch runs in this job.
+        run: cp -R tools/protocol-watch "$RUNNER_TEMP/pw-tools"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pw-check
+          path: ${{ runner.temp }}/pw-check
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pw-decide
+          path: ${{ runner.temp }}/pw-decide
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pw-fix
+          path: ${{ runner.temp }}/pw-fix
+      - name: Fix PR bot
+        id: app
+        if: vars.FETHER_BOT_CLIENT_ID != '' && vars.FETHER_BOT_LOGIN != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.FETHER_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.FETHER_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Commit and push the patch
+        id: push
+        env:
+          # The App's token only when the App is the bot the allowlist names. Otherwise the default token.
+          VIA_APP: ${{ steps.app.outputs.token != '' && format('{0}[bot]', steps.app.outputs.app-slug) == vars.FETHER_BOT_LOGIN }}
+          PUSH_TOKEN: ${{ steps.app.outputs.token != '' && format('{0}[bot]', steps.app.outputs.app-slug) == vars.FETHER_BOT_LOGIN && steps.app.outputs.token || github.token }}
+          TREE: ${{ needs.validate.outputs.tree }}
+        run: |
+          BRANCH="protocol-watch/fix-$(date -u +%Y%m%d)-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git switch -q -c "$BRANCH"
+          # Judged again here: the validate job ran the patch's code, so what it says about the patch is not proof.
+          python3 "$RUNNER_TEMP/pw-tools/patch_filter.py" --repo . --patch "$RUNNER_TEMP/pw-fix/fix.patch" | tee -a "$GITHUB_OUTPUT"
+          [ "$(git write-tree)" = "$TREE" ] || { echo "::error::this is not the tree that was graded"; exit 1; }
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Protocol watch: fix drafted by Claude Code, graded by main's checker"
+          # shellcheck disable=SC2016 # git runs the helper, which reads the token from the environment
+          git -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$PUSH_TOKEN"; }; f' \
+            push -q origin "HEAD:refs/heads/$BRANCH"
+          { echo "branch=$BRANCH"; echo "sha=$(git rev-parse HEAD)"; } >> "$GITHUB_OUTPUT"
+          if [ "$VIA_APP" = true ]; then echo ci=auto; else echo ci=manual; fi >> "$GITHUB_OUTPUT"
+          [ "$VIA_APP" = true ] || echo "::warning::no fix PR bot is set up (FETHER_BOT_*): CI and the Claude review must be started by hand on this PR"
+      - name: Open the draft PR
+        env:
+          GITHUB_TOKEN: ${{ steps.push.outputs.ci == 'auto' && steps.app.outputs.token || github.token }}
+          BRANCH: ${{ steps.push.outputs.branch }}
+          CI_START: ${{ steps.push.outputs.ci }}
+          APP: ${{ steps.push.outputs.app }}
+          CHECKER: ${{ steps.push.outputs.checker }}
+          CLEAR: ${{ needs.validate.outputs.clear }}
+        run: |
+          python3 "$RUNNER_TEMP/pw-tools/github_report.py" open-pr --status "$RUNNER_TEMP/pw-check/status.json" \
+            --issues "$RUNNER_TEMP/pw-decide/issues.json" --attempt "$RUNNER_TEMP/pw-fix/attempt.md" \
+            --branch "$BRANCH" --app "$APP" --checker "$CHECKER" --clear "$CLEAR" --ci "$CI_START" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  grade-pr:
+    needs: [check, decide]
+    if: needs.decide.outputs.pr_sha != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Trusted copy of main's tools
+        run: cp -R tools/protocol-watch "$RUNNER_TEMP/pw-tools" && mkdir -p "$RUNNER_TEMP/out"
+      - name: Work folder
+        run: echo "PROTOCOL_WATCH_WORK=$RUNNER_TEMP/pw-work" >> "$GITHUB_ENV"
+      - name: Swift toolchain (restored only, since a job that runs untrusted code must not write a cache)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pw-work/swift
+          key: swift-6.0.3-ubuntu24.04
+      - name: mrclib versions, restored only for the same reason
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pw-work/mrclib
+          key: mrclib-${{ hashFiles('tools/protocol-watch/baseline.json', 'tools/protocol-watch/probe_robot.cpp') }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pw-check
+          path: ${{ runner.temp }}/pw-check
+      - name: Grade the open fix PR with main's checker
+        env:
+          PR_SHA: ${{ needs.decide.outputs.pr_sha }}
+        run: |
+          git fetch -q origin "$PR_SHA" && git worktree add -q --detach "$RUNNER_TEMP/prb" "$PR_SHA"
+          PREV="$RUNNER_TEMP/pw-check/prev.json"; [ -s "$PREV" ] || PREV=""
+          python3 "$RUNNER_TEMP/pw-tools/check.py" --daily --repo "$RUNNER_TEMP/prb" ${PREV:+--state "$PREV"} \
+            --out "$RUNNER_TEMP/out/pr-status.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pw-grade-pr
+          path: ${{ runner.temp }}/out/
+
+  report:
+    needs: [check, decide, fix, validate, open-pr, grade-pr]
+    # Whatever failed or timed out above, there is a status.
+    if: always() && inputs.test != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write # to comment on the fix PR
+    outputs:
+      final: ${{ steps.final.outputs.final }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.check.result == 'success'
+        with:
+          name: pw-check
+          path: ${{ runner.temp }}/pw-check
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.fix.result == 'success'
+        with:
+          name: pw-fix
+          path: ${{ runner.temp }}/pw-fix
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.validate.result == 'success'
+        with:
+          name: pw-validate
+          path: ${{ runner.temp }}/pw-validate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.grade-pr.result == 'success'
+        with:
+          name: pw-grade-pr
+          path: ${{ runner.temp }}/pw-grade-pr
+      - name: Issues and final status
+        id: final
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ATTEMPT_DECISION: ${{ needs.decide.outputs.attempt }}
+          CLAUDE_OUTCOME: ${{ needs.fix.result == 'success' && needs.fix.outputs.outcome || needs.fix.result }}
+          ATTEMPT_NOTES: ${{ runner.temp }}/pw-fix/attempt.md
+          VALIDATION_NOTES: ${{ runner.temp }}/pw-validate/validate.md
+          NEW_SHA: ${{ needs.open-pr.outputs.sha }}
+          PR_SHA: ${{ needs.decide.outputs.pr_sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          # The new PR's grade is the patch's: open-pr checked that both are the same tree.
+          if [ -n "$NEW_SHA" ]; then GRADED="$NEW_SHA" GRADE="$RUNNER_TEMP/pw-validate/patch-status.json"
+          else GRADED="$PR_SHA" GRADE="$RUNNER_TEMP/pw-grade-pr/pr-status.json"; fi
+          # The check job died: the report still says so, with the history of the last published status.
+          PREV="$RUNNER_TEMP/prev.json"
+          [ -f "$RUNNER_TEMP/pw-check/status.json" ] || curl -fsS --retry 3 -o "$PREV" "$STATUS_URL" || true
+          python3 tools/protocol-watch/github_report.py report --status "$RUNNER_TEMP/pw-check/status.json" --prev "$PREV" \
+            --pr-status "$GRADE" --pr-sha "$GRADED" --out "$RUNNER_TEMP/out/final.json" && FAILED=no || FAILED=yes
+          if [ "$FAILED" = yes ]; then # GitHub did not answer, for example. The page says so, and this job still fails
+            echo "::error::the report failed: publishing \"unknown\" in its place"
+            [ -f "$RUNNER_TEMP/pw-check/prev.json" ] && PREV="$RUNNER_TEMP/pw-check/prev.json"
+            python3 tools/protocol-watch/github_report.py no-report --prev "$PREV" --out "$RUNNER_TEMP/out/final.json"
+          fi
+          { echo final=yes; echo "failed=$FAILED"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pw-final
+          path: ${{ runner.temp }}/out/final.json
+      - name: The report failed
+        if: steps.final.outputs.failed == 'yes'
+        run: exit 1
+
+  publish:
+    needs: report
+    # The site's Worker (zadelobo/fether-site, worker/) accepts the PUT only with an OIDC token from this workflow
+    # on main, so runs of it on other branches cannot publish.
+    if: always() && needs.report.outputs.final == 'yes' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pw-final
+          path: ${{ runner.temp }}/pw-final
+      - name: Publish the status
         run: |
           ID_TOKEN=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://fether.zadelobo.com" | jq -r .value)
           curl -fsS --retry 3 --retry-all-errors -X PUT -H "Authorization: Bearer $ID_TOKEN" \
-            -H "Content-Type: application/json" --data-binary "@$RUNNER_TEMP/final.json" "$STATUS_URL"
+            -H "Content-Type: application/json" --data-binary "@$RUNNER_TEMP/pw-final/final.json" "$STATUS_URL"
+
+  self-test:
+    needs: check
+    if: inputs.test == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pw-check
+          path: ${{ runner.temp }}/pw-check
+      - name: Test PR and issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/protocol-watch/github_report.py test --status "$RUNNER_TEMP/pw-check/status.json"
