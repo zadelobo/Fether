@@ -279,17 +279,22 @@ def vtuple(v: str) -> tuple:
     return tuple(parts + [0] * (3 - len(parts)))
 
 
+def store_lookup() -> dict | None:
+    """What Apple's public lookup serves in the US storefront, or None when the app is not on sale there."""
+    req = urllib.request.Request(f"https://itunes.apple.com/lookup?id={APP_ID}&country=us&t={int(time.time())}",
+                                 headers={"User-Agent": "fether-protocol-watch"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return next(iter(json.loads(r.read()).get("results") or []), None)
+
+
 def app_store() -> dict:
     """Where Fether stands on the App Store, from what anyone can read: the version the public lookup serves, the
     newest GitHub release (release.yml marks it submitted, then live), and the issues waiting on a release."""
     out = {"url": STORE_URL, "live": None, "release": None, "awaiting": [], "pending": False}
     try:
-        req = urllib.request.Request(f"https://itunes.apple.com/lookup?id={APP_ID}&country=us&t={int(time.time())}",
-                                     headers={"User-Agent": "fether-protocol-watch"})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            res = json.loads(r.read()).get("results") or []
+        res = store_lookup()
         # Empty when the app is not on sale in the US storefront: nothing is live.
-        out["live"] = {"version": res[0].get("version"), "released_at": res[0].get("currentVersionReleaseDate")} if res else None
+        out["live"] = {"version": res.get("version"), "released_at": res.get("currentVersionReleaseDate")} if res else None
         out["lookup_ok"] = True
     except Exception as e:
         out["lookup_ok"] = False
@@ -484,7 +489,7 @@ def test(args) -> int:
     return 0 if ok else 1
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("report")
@@ -497,7 +502,7 @@ def main() -> int:
     a = sub.add_parser("should-attempt")
     a.add_argument("--status", required=True)
     a.add_argument("--issues-out")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     return {"report": report, "find-pr": find_pr, "test": test, "should-attempt": should_attempt}[args.cmd](args)
 
 

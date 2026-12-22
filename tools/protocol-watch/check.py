@@ -439,7 +439,7 @@ def from_widget(w: dict) -> dict:
     return {"verified": {k: v for k, v in verified.items() if v}, "latest": {k: v for k, v in latest.items() if v},
             "history": hist}
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--state", type=Path)
     ap.add_argument("--out", type=Path, default=Path("status.json"))
@@ -452,7 +452,7 @@ def main() -> int:
                     help="test the Fether code in this checkout (default: the one holding this script)")
     ap.add_argument("--accept", action="store_true",
                     help="after review: treat the latest versions as verified, then check")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     if args.repo:
         global REPO, PKG
         REPO = args.repo.resolve()

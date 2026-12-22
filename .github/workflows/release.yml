@@ -83,7 +83,7 @@ jobs:
         run: |
           for v in ASC_ISSUER_ID ASC_KEY_P8 TEAM_ID; do [ -n "${!v}" ] || { echo "::error::$v is not set"; exit 1; }; done
           # The newest release Xcode on the runner: App Store uploads must use a current SDK.
-          XCODE=$(ls -d /Applications/Xcode_[0-9]*.app | grep -vi beta | sort -V | tail -1)
+          XCODE=$(find /Applications -maxdepth 1 -name 'Xcode_[0-9]*.app' | grep -vi beta | sort -V | tail -1)
           sudo xcode-select -s "$XCODE" && xcodebuild -version
           brew install xcodegen
           pip3 install --break-system-packages pyjwt cryptography
@@ -121,7 +121,7 @@ jobs:
 
       - name: Export and upload
         run: |
-          DEST=upload; [ "$DRY_RUN" = true ] && DEST=export
+          DEST="upload"; [ "$DRY_RUN" = true ] && DEST="export"
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

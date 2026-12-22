@@ -218,7 +218,7 @@ def live(args):
             print(f"#{n}: waiting for {need_s}, App Store serves {args.version}")
 
 
-def main():
+def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("gate"); g.add_argument("--sha", required=True)
@@ -229,7 +229,7 @@ def main():
     sub.add_parser("pending")
     l = sub.add_parser("live"); l.add_argument("--version", required=True)
     l.add_argument("--review-version", default=""); l.add_argument("--review-state", default="")
-    a = p.parse_args()
+    a = p.parse_args(argv)
     {"gate": gate, "hold": hold, "publish": publish, "resolve": resolve, "live": live, "pending": pending}[a.cmd](a)
 
 

@@ -24,8 +24,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import jwt
-
 API = "https://api.appstoreconnect.apple.com"
 # Versions that can still take a new build and version string.
 EDITABLE = {"PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED",
@@ -42,6 +40,8 @@ def env(name):
 
 
 def token():
+    import jwt  # only this needs PyJWT, so the rest loads without it
+
     key = os.environ.get("ASC_KEY_P8") or open(env("ASC_KEY_PATH")).read()
     now = int(time.time())
     return jwt.encode({"iss": env("ASC_ISSUER_ID"), "iat": now, "exp": now + 900, "aud": "appstoreconnect-v1"},
@@ -191,7 +191,7 @@ def store_state(_args):
         print(f"review_state={newest['attributes'].get('appVersionState', '')}")
 
 
-def main():
+def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     n = sub.add_parser("next-version")
@@ -202,7 +202,7 @@ def main():
     s.add_argument("--notes", required=True)
     s.add_argument("--wait-minutes", type=int, default=90)
     sub.add_parser("store-state")
-    a = p.parse_args()
+    a = p.parse_args(argv)
     {"next-version": next_version, "submit": submit, "store-state": store_state}[a.cmd](a)
 
 

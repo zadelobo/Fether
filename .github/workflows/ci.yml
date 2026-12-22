@@ -1,0 +1,74 @@
+# Checks every pull request: the pipeline's own tests, the workflows, FetherCore's tests, and an unsigned build of
+# the app. Reads only, and has no secrets, so it is safe on any PR.
+#
+# A PR opened with the default GITHUB_TOKEN does not start this by itself: close and reopen it, or mark it ready
+# for review.
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  tools:
+    name: Pipeline tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install -q -r tools/tests/requirements.txt
+      - run: pytest -q tools/tests
+
+  lint:
+    name: Workflow lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tools/ci/lint.sh
+
+  swift-test:
+    name: FetherCore tests
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift test
+        working-directory: ios/Packages/FetherCore
+
+  app-build:
+    name: App build (unsigned)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          # The newest release Xcode on the runner, the same choice the release makes.
+          XCODE=$(find /Applications -maxdepth 1 -name 'Xcode_[0-9]*.app' | grep -vi beta | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE" && xcodebuild -version
+          tools/release/install_xcodegen.sh >> "$GITHUB_PATH"
+      - name: Build
+        working-directory: ios
+        run: |
+          xcodegen
+          xcodebuild build -project Fether.xcodeproj -scheme Fether -configuration Release \
+            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
