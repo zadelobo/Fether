@@ -51,7 +51,7 @@ jobs:
 
       - name: Keep a copy of the tools
         # The fix step may switch the checkout to a fix branch with older tools; later steps use this copy.
-        run: cp -r tools/protocol-watch "$RUNNER_TEMP/pw-tools"
+        run: cp -R tools/protocol-watch "$RUNNER_TEMP/pw-tools"
 
       - name: Swift toolchain cache
         uses: actions/cache@v4
@@ -64,13 +64,13 @@ jobs:
         # The branch is the old home of the status: it is read only until the site has one.
         run: |
           if curl -fsS --retry 3 -o "$RUNNER_TEMP/prev.json" "$STATUS_URL"; then
-            echo "STATE=--state $RUNNER_TEMP/prev.json" >> "$GITHUB_ENV"
+            echo "PREV=$RUNNER_TEMP/prev.json" >> "$GITHUB_ENV"
           elif git fetch -q origin protocol-watch-status 2>/dev/null; then
-            git show FETCH_HEAD:status.json > "$RUNNER_TEMP/prev.json" && echo "STATE=--state $RUNNER_TEMP/prev.json" >> "$GITHUB_ENV"
+            git show FETCH_HEAD:status.json > "$RUNNER_TEMP/prev.json" && echo "PREV=$RUNNER_TEMP/prev.json" >> "$GITHUB_ENV"
           fi
 
       - name: Check main
-        run: python3 tools/protocol-watch/check.py --daily $STATE --out "$RUNNER_TEMP/status.json" || { echo "::error::check.py failed"; exit 1; }
+        run: python3 tools/protocol-watch/check.py --daily ${PREV:+--state "$PREV"} --out "$RUNNER_TEMP/status.json" || { echo "::error::check.py failed"; exit 1; }
 
       - name: Test PR and issue
         if: env.TEST_MODE == 'true'
@@ -94,7 +94,7 @@ jobs:
 
       - name: Robot library files for the fix step
         if: env.TEST_MODE != 'true' && steps.attempt.outputs.attempt == 'yes'
-        run: mkdir -p .protocol-watch && cp -r "$PROTOCOL_WATCH_WORK/mrclib" .protocol-watch/ 2>/dev/null || true
+        run: mkdir -p .protocol-watch && cp -R "$PROTOCOL_WATCH_WORK/mrclib" .protocol-watch/ 2>/dev/null || true
 
       - name: Claude Code fix attempt
         id: claude
@@ -148,7 +148,7 @@ jobs:
             else
               CHECKER="$RUNNER_TEMP/prb/tools/protocol-watch/check.py"
             fi
-            python3 "$CHECKER" --daily --repo "$RUNNER_TEMP/prb" $STATE --out "$RUNNER_TEMP/pr-status.json" || true
+            python3 "$CHECKER" --daily --repo "$RUNNER_TEMP/prb" ${PREV:+--state "$PREV"} --out "$RUNNER_TEMP/pr-status.json" || true
           fi
 
       - name: Issue and final status
