@@ -1,0 +1,152 @@
+"""W2, W5 and W6: what the workflow files allow, read from the YAML itself."""
+import re
+
+import pytest
+import yaml
+
+from conftest import ROOT
+
+FILES = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+FLOWS = {f.stem: yaml.safe_load(f.read_text()) for f in FILES}
+WATCH = FLOWS["protocol-watch"]["jobs"]
+
+READ = {"contents": "read"}
+PERMISSIONS = {
+    "protocol-watch": {
+        "check": READ, "decide": {**READ, "issues": "read", "pull-requests": "read"}, "fix": READ, "validate": READ,
+        "open-pr": {"contents": "write", "pull-requests": "write"}, "grade-pr": READ,
+        "report": {**READ, "issues": "write", "pull-requests": "write"}, "publish": {"id-token": "write"},
+        "self-test": {"contents": "write", "issues": "write", "pull-requests": "write"}},
+    "ci": {"tools": READ, "lint": READ, "swift-test": READ, "app-build": READ},
+    # These two exchange the token for the Claude App's, which is how they comment. The site's Worker refuses it.
+    "claude": {"claude": {**READ, "pull-requests": "read", "issues": "read", "id-token": "write", "actions": "read"}},
+    "claude-code-review": {"claude-review": {**READ, "pull-requests": "read", "issues": "read", "id-token": "write"}},
+}
+
+
+def permissions(flow, job):
+    return FLOWS[flow]["jobs"][job].get("permissions", FLOWS[flow].get("permissions"))
+
+
+def steps(flow, job):
+    return FLOWS[flow]["jobs"][job]["steps"]
+
+
+def text(flow, job):
+    return yaml.safe_dump(FLOWS[flow]["jobs"][job])
+
+
+@pytest.mark.parametrize("flow,job", [(f, j) for f in PERMISSIONS for j in PERMISSIONS[f]])
+def test_permissions(flow, job):
+    assert permissions(flow, job) == PERMISSIONS[flow][job]
+
+
+def test_every_job_is_in_the_table():
+    assert {f: set(FLOWS[f]["jobs"]) for f in PERMISSIONS} == {f: set(j) for f, j in PERMISSIONS.items()}
+    assert set(FLOWS) == set(PERMISSIONS) | {"release"}
+
+
+def test_only_publish_has_an_oidc_token_in_the_watch():
+    assert [j for j in WATCH if "id-token" in (permissions("protocol-watch", j) or {})] == ["publish"]
+    everywhere = {(f, j) for f in FLOWS for j in FLOWS[f]["jobs"] if "id-token" in (permissions(f, j) or {})}
+    assert everywhere == {("protocol-watch", "publish"), ("claude", "claude"), ("claude-code-review", "claude-review")}
+
+
+def test_publish_only_uploads_the_final_status_from_main():
+    assert WATCH["publish"]["needs"] == "report" and "github.ref == 'refs/heads/main'" in WATCH["publish"]["if"]
+    s = steps("protocol-watch", "publish")
+    assert [x.get("with", {}).get("name") for x in s] == ["pw-final", None] and "checkout" not in text("protocol-watch", "publish")
+
+
+def test_the_needs_graph():
+    needs = {j: set([n] if isinstance(n := v.get("needs", []), str) else n) for j, v in WATCH.items()}
+    assert needs == {"check": set(), "decide": {"check"}, "fix": {"check", "decide"}, "validate": {"check", "fix"},
+                     "open-pr": {"check", "decide", "fix", "validate"}, "grade-pr": {"check", "decide"},
+                     "report": {"check", "decide", "fix", "validate", "open-pr", "grade-pr"}, "publish": {"report"},
+                     "self-test": {"check"}}
+
+
+def test_a_status_comes_out_whatever_failed():
+    assert WATCH["report"]["if"].startswith("always()")
+    assert WATCH["publish"]["if"].startswith("always() && needs.report.result == 'success'")
+
+
+def test_the_fixing_agent_cannot_write():
+    fix = WATCH["fix"]
+    assert fix["timeout-minutes"] == 25
+    assert "write" not in fix["permissions"].values()
+    claude = next(s for s in fix["steps"] if "claude-code-action" in s.get("uses", ""))
+    assert claude["with"]["github_token"] == "${{ github.token }}"
+    assert claude["timeout-minutes"] < fix["timeout-minutes"]
+    allowed = re.search(r'--allowedTools "([^"]+)"', claude["with"]["claude_args"])[1]
+    assert not re.search(r"Bash\((git|git push|gh|python3|swift|bash|curl)[ :]*\*?\)", allowed)
+    assert "FETHER_BOT_PRIVATE_KEY" not in text("protocol-watch", "fix")
+
+
+@pytest.mark.parametrize("flow,job", [(f, j) for f in FLOWS for j in FLOWS[f]["jobs"]])
+def test_checkouts_keep_no_credentials(flow, job):
+    for s in steps(flow, job):
+        if s.get("uses", "").startswith("actions/checkout@") and (flow, job) not in {
+                ("protocol-watch", "self-test"),  # pushes its test branch
+                ("claude", "claude"), ("claude-code-review", "claude-review"),  # the action manages git itself
+                ("release", "gate"), ("release", "release"), ("release", "live")}:
+            assert s["with"]["persist-credentials"] is False
+
+
+@pytest.mark.parametrize("job", ["validate", "grade-pr"])
+def test_grading_uses_the_trusted_copy_and_no_secrets(job):
+    t = text("protocol-watch", job)
+    assert "secrets." not in t and "github.token" not in t
+    runs = "\n".join(s.get("run", "") for s in steps("protocol-watch", job))
+    assert runs.index("cp -R tools/protocol-watch") < runs.index("check.py")
+    assert set(re.findall(r"\S*check\.py", runs)) == {'"$RUNNER_TEMP/pw-tools/check.py'}
+
+
+def test_open_pr_runs_nothing_from_the_patch():
+    runs = [s.get("run", "") for s in steps("protocol-watch", "open-pr")]
+    assert "cp -R" in runs[1]  # before anything is downloaded or applied
+    for r in runs[2:]:
+        for script in re.findall(r"python3 (\S+)", r):
+            assert script.startswith('"$RUNNER_TEMP/pw-tools/')
+        assert "swift" not in r and "check.py" not in r
+    assert 'git write-tree)" = "$TREE"' in "\n".join(runs)
+
+
+def test_jobs_that_run_untrusted_code_never_write_a_cache():
+    for job in ("fix", "validate", "grade-pr"):
+        assert not re.search(r"uses: actions/cache@", text("protocol-watch", job))
+
+
+@pytest.mark.parametrize("path", FILES, ids=lambda f: f.name)
+def test_every_action_is_pinned(path):
+    uses = re.findall(r"^\s*-?\s*uses:\s*(.+)$", path.read_text(), re.M)
+    assert uses
+    for u in uses:
+        assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+", u), u
+
+
+def test_the_docker_image_is_pinned(check):
+    assert re.fullmatch(r"debian:trixie@sha256:[0-9a-f]{64}", check.TRIXIE)
+
+
+def test_dependabot_watches_the_actions():
+    d = yaml.safe_load((ROOT / ".github/dependabot.yml").read_text())
+    assert [u["package-ecosystem"] for u in d["updates"]] == ["github-actions"]
+
+
+@pytest.mark.parametrize("path", FILES, ids=lambda f: f.name)
+def test_no_untrusted_text_is_pasted_into_a_script(path):
+    """${{ }} inside run: is replaced before bash reads it, so anything a stranger can write there is code."""
+    for job in yaml.safe_load(path.read_text())["jobs"].values():
+        for s in job["steps"]:
+            for expr in re.findall(r"\$\{\{(.+?)\}\}", s.get("run", "")):
+                assert re.fullmatch(r"\s*steps\.v\.outputs\.(version|build)\s*", expr), expr
+
+
+def test_ci():
+    on = FLOWS["ci"][True]  # YAML reads the key "on" as true
+    assert set(on) == {"pull_request"} and "secrets." not in (ROOT / ".github/workflows/ci.yml").read_text()
+    t = {j: text("ci", j) for j in FLOWS["ci"]["jobs"]}
+    assert "pytest" in t["tools"] and "lint.sh" in t["lint"] and "swift test" in t["swift-test"]
+    assert "CODE_SIGNING_ALLOWED=NO" in t["app-build"] and "generic/platform=iOS" in t["app-build"]
+    assert FLOWS["ci"]["jobs"]["app-build"]["runs-on"] == "macos-15"

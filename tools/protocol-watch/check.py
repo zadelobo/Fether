@@ -49,7 +49,8 @@ MAVEN = "https://frcmaven.wpi.edu/artifactory/development-2027/org/wpilib/mrclib
 DS_REPO = "https://github.com/wpilibsuite/FirstDriverStation-Public"
 SC_REPO = "https://github.com/LimelightVision/systemcore-os-public"
 WPILIB_REPO = "https://github.com/wpilibsuite/allwpilib"
-TRIXIE = "debian:trixie"
+# Pinned to a digest, so a changed image cannot change a result. Raise it by hand: Dependabot does not read this file.
+TRIXIE = "debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
 # Lines in the Systemcore changelog that may touch the DS link.
 KEYWORDS = re.compile(
     r"\bDS\b|driver ?station|mrccomm|netcomm|joystick|gamepad|op ?mode|control data|"
@@ -209,7 +210,7 @@ def ensure_docker() -> None:
     if run(["docker", "image", "inspect", TRIXIE], timeout=60).returncode != 0:
         p = run(["docker", "pull", "-q", TRIXIE], timeout=600)
         if p.returncode != 0:
-            raise RuntimeError(f"docker pull {TRIXIE}: {p.stderr.strip()}")
+            raise RuntimeError(f"docker pull {TRIXIE.split('@')[0]}: {p.stderr.strip()}")
 
 
 def get_mrclib(version: str) -> Path:
