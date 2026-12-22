@@ -8,20 +8,27 @@ import UIKit
 final class RobotPicker {
     static let shared = RobotPicker()
 
+    enum Outcome {
+        /// The full name of the network the driver picked.
+        case picked(String)
+        /// The driver closed the picker, with or without a robot in it.
+        case closed
+        /// The picker couldn't open, or didn't say which network was picked.
+        case unavailable
+    }
+
     /// One session for the app's life: AccessorySetupKit crashed when a session was invalidated after a search.
     /// Replaced only if iOS ends it.
     private var session: ASAccessorySession?
     private var active = false
     private var prefixes: [String] = []
-    private var picked: String?
-    private var answer: CheckedContinuation<String?, Never>?
+    private var outcome = Outcome.unavailable
+    private var answer: CheckedContinuation<Outcome, Never>?
 
-    /// The full name of the network the driver picked, or nil if they closed the picker,
-    /// nothing was found, or it couldn't open.
-    func pick(prefixes: [String]) async -> String? {
-        guard answer == nil else { return nil }
+    func pick(prefixes: [String]) async -> Outcome {
+        guard answer == nil else { return .closed }
         self.prefixes = prefixes
-        picked = nil
+        outcome = .unavailable
         return await withCheckedContinuation { continuation in
             answer = continuation
             if active { return show() }
@@ -36,8 +43,12 @@ final class RobotPicker {
     private func show() {
         session?.showPicker(for: prefixes.map(Self.item)) { [weak self] error in
             // Without an error the picker's own dismissal ends the search.
-            guard error != nil else { return }
-            Task { @MainActor in self?.finish() }
+            guard let error else { return }
+            let cancelled = (error as? ASError)?.code == .userCancelled
+            Task { @MainActor in
+                if cancelled { self?.outcome = .closed }
+                self?.finish()
+            }
         }
     }
 
@@ -46,9 +57,11 @@ final class RobotPicker {
         case .activated:
             active = true
             show()
+        case .pickerDidPresent:
+            outcome = .closed // unless something is picked
         case .accessoryAdded:
             // The descriptor only has the prefix; joining needs this, the whole name.
-            picked = event.accessory?.ssid
+            outcome = event.accessory?.ssid.map(Outcome.picked) ?? .unavailable
         case .pickerDidDismiss:
             finish()
         case .invalidated:
@@ -60,7 +73,7 @@ final class RobotPicker {
     }
 
     private func finish() {
-        answer?.resume(returning: picked)
+        answer?.resume(returning: outcome)
         answer = nil
     }
 

@@ -147,23 +147,29 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
     }
 
     /// Looks for a robot this phone doesn't know yet. iOS 18 and later list nearby ones in Apple's picker;
-    /// before that, or when nothing was picked, the driver enters how the name starts.
+    /// closing it ends the search. Before that, or when it can't open, the driver enters how the name starts.
     func find(_ search: Search) {
         guard !busy else { return }
         finding = true
         Task {
-            var picked: String?
-            if #available(iOS 18.0, *) { picked = await RobotPicker.shared.pick(prefixes: search.prefixes) }
-            if let picked {
-                // Remembered now, because iOS may leave a robot out of the picker once it's been picked.
-                remember(picked)
-                finding = false
-                join([picked], search: search)
-            } else {
-                await joinByName(search)
-                finding = false
-                refresh()
+            if #available(iOS 18.0, *) {
+                switch await RobotPicker.shared.pick(prefixes: search.prefixes) {
+                case let .picked(ssid):
+                    // Remembered now, because iOS may leave a robot out of the picker once it's been picked.
+                    remember(ssid)
+                    finding = false
+                    join([ssid], search: search)
+                    return
+                case .closed:
+                    finding = false
+                    return
+                case .unavailable:
+                    break
+                }
             }
+            await joinByName(search)
+            finding = false
+            refresh()
         }
     }
 
@@ -273,22 +279,21 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
         var otherFix: Fix?
     }
 
-    /// What a robot's network might be called.
+    /// What a robot's network might be called. A robot radio is preferred over the Systemcore's own Wi-Fi.
     struct Search: Equatable {
-        /// How the name most likely starts, given Fether's settings.
+        /// How the name most likely starts: the team's radio, once there's a team number.
         let suggested: String
-        /// Every start worth listing.
+        /// Every start worth listing, radios first.
         let prefixes: [String]
 
-        init(host: String, program: Program, team: String) {
+        init(program: Program, team: String) {
             let number = program.validTeam(team)
-            let onSystemcore = HostPreset.all.contains { $0.host == host.trimmingCharacters(in: .whitespaces) }
-            if let number, !onSystemcore {
+            if let number {
                 suggested = program == .ftc ? "\(number)-" : "FRC-\(number)"
             } else {
                 suggested = "SYSTEMCORE"
             }
-            prefixes = ["SYSTEMCORE", "FRC-"] + (number.map { ["\($0)"] } ?? [])
+            prefixes = (number.map { ["\($0)"] } ?? []) + ["FRC-", "SYSTEMCORE"]
         }
     }
 
@@ -344,7 +349,7 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
             let candidates = driven.filter {
                 $0 != current && diagnose(.network($0), host: host, program: program, team: team) == nil
             }
-            let find = Fix.find(Search(host: host, program: program, team: team))
+            let find = Fix.find(Search(program: program, team: team))
             warning.fix = candidates.isEmpty ? find : .join(candidates)
             warning.otherFix = candidates.isEmpty ? nil : find
         }
