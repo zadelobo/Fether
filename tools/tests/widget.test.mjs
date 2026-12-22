@@ -14,7 +14,7 @@ function widget(data) {
   for (const k of ['Text', 'ZStack', 'HStack', 'VStack', 'Circle', 'Icon', 'Spacer', 'Link', 'Dots', 'List', 'Header']) box[k] = node(k)
   vm.createContext(box)
   // The top-level consts are not properties of the context, so hand them out.
-  vm.runInContext(`${source}\n;globalThis.api = { STATES, LETTERS, ST, tagOf, issues, widget }`, box)
+  vm.runInContext(`${source}\n;globalThis.api = { STATES, LETTERS, ST, tagOf, issues, isStale, widget }`, box)
   return box.api
 }
 
@@ -51,7 +51,7 @@ test('the new states read well in light and dark, and are not purple', () => {
   }
 })
 
-for (const [status, word, line] of [['attention', 'Needs a look', 'App Store release stuck'], ['unknown', 'Check failed', 'Check could not run']])
+for (const [status, word, line] of [['attention', 'Blocked', 'App Store release stuck'], ['unknown', 'No result', 'Check could not run']])
   test(`shows ${status} in every size`, async () => {
     for (const family of ['small', 'medium', 'large', 'extraLarge', 'extraWide']) {
       const s = await shown({ ...base, status }, family)
@@ -74,4 +74,37 @@ test('reads the old data, which has only verified versions', async () => {
   assert.deepEqual([state.ds, state.dsV, state.dsR], ['1', '1', ''])
   const now = await shown({ ...base, status: 'green', ds: '2', dsSimulated: '2', dsVerified: '1', dsRobotTested: '1' })
   assert.deepEqual([now.state.dsV, now.state.dsR], ['2', '1'])
+})
+
+test('a result is stale only after more than 36 hours', () => {
+  const { isStale } = widget(null)
+  assert.equal(isStale(NOW - 36 * HOUR, NOW), false)
+  assert.equal(isStale(NOW - 36 * HOUR - 1, NOW), true)
+  assert.equal(isStale(NOW, NOW), false)
+  assert.equal(isStale(0, NOW), false) // no check yet, which has its own state
+})
+
+test('a stale result never reads as all clear', async () => {
+  const data = { ...base, status: 'green', checked_at: new Date(NOW - 36 * HOUR).toISOString() }
+  for (const family of ['small', 'medium', 'large', 'extraLarge', 'extraWide']) {
+    const fresh = await shown(data, family)
+    assert.ok(fresh.text.includes('All clear') && !fresh.text.includes('Outdated'), family)
+    const old = await shown(data, family, NOW + 1)
+    assert.ok(!old.text.includes('All clear') && old.text.includes('Outdated'), family)
+    assert.ok(!old.lock.includes('All clear') && old.lock.includes('No recent check'))
+  }
+})
+
+test('the age counts from the check, not from when the widget copied it', async () => {
+  const s = await shown({ ...base, status: 'green', at: new Date(NOW).toISOString(), checked_at: new Date(NOW - 40 * HOUR).toISOString() })
+  assert.ok(s.text.includes('Outdated'))
+})
+
+test('it turns stale by itself', async () => {
+  const { widget: w } = widget({ ...base, status: 'green', at: new Date(NOW).toISOString() })
+  const ctx = { state: structuredClone(w.initialState), now: NOW }
+  await w.load(ctx)
+  const [next] = w.timeline(ctx)
+  assert.ok(next.at > NOW + 36 * HOUR && next.at < NOW + 37 * HOUR)
+  assert.equal(w.timeline({ ...ctx, now: next.at }).length, 0)
 })

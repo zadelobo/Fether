@@ -159,3 +159,15 @@ def test_ci():
     assert "pytest" in t["tools"] and "lint.sh" in t["lint"] and "swift test" in t["swift-test"]
     assert "CODE_SIGNING_ALLOWED=NO" in t["app-build"] and "generic/platform=iOS" in t["app-build"]
     assert FLOWS["ci"]["jobs"]["app-build"]["runs-on"] == "macos-15"
+
+
+def test_the_schedule_keeps_its_lead_over_the_widget_all_year():
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    s, = FLOWS["protocol-watch"][True]["schedule"]
+    assert s == {"cron": "7 5 * * *", "timezone": "America/Chicago"}
+    widget = yaml.safe_load((ROOT / "tools/protocol-watch/widget/widget.json").read_text())["updates"][0]["cron"]
+    zone, minute, hour = re.match(r"CRON_TZ=(\S+) (\d+) (\d+) ", widget).groups()
+    for month in (1, 7):  # both sides of daylight saving time
+        at = lambda h, m, z: dt.datetime(2027, month, 1, h, m, tzinfo=ZoneInfo(z))
+        assert at(int(hour), int(minute), zone) - at(5, 7, s["timezone"]) == dt.timedelta(minutes=45)
