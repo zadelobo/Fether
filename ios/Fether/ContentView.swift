@@ -9,7 +9,7 @@ struct ContentView: View {
     @State private var lastPadName: String?
     /// The Wi-Fi fix picked in the warning sheet. It runs once the sheet is gone, since it can open another.
     @State private var pickedFix: WiFiMonitor.Fix?
-    @State private var wifiPassword = ""
+    @State private var wifiEntry = WiFiMonitor.NetworkEntry(name: "", password: "")
     /// The driver pressed Join, rather than closing the password sheet.
     @State private var passwordEntered = false
 
@@ -81,22 +81,26 @@ struct ContentView: View {
             if let pickedFix { model.applyWiFiFix(pickedFix) }
             pickedFix = nil
         } content: { shown in
-            InfoSheet(title: shown.title, message: shown.message, action: shown.fix?.label) {
-                pickedFix = shown.fix
-            }
+            InfoSheet(title: shown.title, message: shown.message, action: shown.fix?.label,
+                      otherAction: shown.otherFix?.label, perform: { pickedFix = shown.fix },
+                      performOther: { pickedFix = shown.otherFix })
         }
         .sheet(item: $wifi.passwordRequest) {
-            wifi.answerPassword(passwordEntered ? wifiPassword : nil)
+            wifi.answerPassword(passwordEntered ? wifiEntry : nil)
             passwordEntered = false
-            wifiPassword = ""
+            wifiEntry = .init(name: "", password: "")
         } content: { request in
-            InfoSheet(title: "Wi-Fi Password",
-                      message: "Enter the password for \u{201C}\(request.ssid)\u{201D}. "
-                          + "Fether saves it on this phone and won't ask again. "
+            InfoSheet(title: request.byName ? "Find Robot Wi-Fi" : "Wi-Fi Password",
+                      message: (request.byName
+                          ? "Enter how the network's name starts, and its password. iOS joins a nearby match. "
+                          : "Enter the password for \u{201C}\(request.ssid)\u{201D}. ")
+                          + "Fether saves the password on this phone and won't ask again. "
                           + "If the network has no password, leave it blank.",
                       action: "Join",
                       dismissLabel: "Cancel",
-                      password: $wifiPassword) { passwordEntered = true }
+                      networkName: request.byName ? $wifiEntry.name : nil,
+                      password: $wifiEntry.password) { passwordEntered = true }
+                .onAppear { wifiEntry.name = request.ssid }
         }
         // Not an alert: iOS aligns an alert's title to the leading edge.
         .fullScreenCover(item: $model.wifiNameExplaining) { shown in

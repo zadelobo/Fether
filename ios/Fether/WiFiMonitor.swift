@@ -20,18 +20,30 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
 
     private(set) var reading: Reading = .notAsked
 
-    /// Networks this phone has driven the robot on, most recent first.
+    /// Networks this phone has driven the robot on or found it on, most recent first.
     private(set) var drivenNetworks: [String] = UserDefaults.standard.stringArray(forKey: drivenKey) ?? []
     /// The network a join is being tried on, while one is.
     private(set) var joining: String?
+    /// The driver is looking for a robot's network, before there's one to join.
+    private(set) var finding = false
+    var busy: Bool { finding || joining != nil }
     /// Why the last join ended with the phone on none of the networks tried; cleared once shown.
     var joinFailure: Warning?
-    /// The network whose password the driver is being asked for, while the sheet is up.
+    /// What the driver is being asked for, while the sheet is up.
     var passwordRequest: PasswordRequest?
 
     struct PasswordRequest: Identifiable {
         var id: String { ssid }
+        /// The network, or the suggested start of its name when `byName`.
         let ssid: String
+        /// Ask for the start of the network's name too.
+        var byName = false
+    }
+
+    struct NetworkEntry {
+        var name: String
+        /// Empty for an open network.
+        var password: String
     }
 
     private static let drivenKey = "drivenNetworks"
@@ -39,7 +51,7 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
 
     @ObservationIgnored private let location = CLLocationManager()
     @ObservationIgnored private var polling: Task<Void, Never>?
-    @ObservationIgnored private var passwordAnswer: CheckedContinuation<String?, Never>?
+    @ObservationIgnored private var passwordAnswer: CheckedContinuation<NetworkEntry?, Never>?
 
     override init() {
         super.init()
@@ -100,6 +112,10 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
     /// The robot confirmed it's enabled: remember the network the phone is on.
     func rememberDriven() {
         guard case let .network(ssid) = reading else { return }
+        remember(ssid)
+    }
+
+    private func remember(_ ssid: String) {
         var list = drivenNetworks.filter { $0 != ssid }
         list.insert(ssid, at: 0)
         list.dropFirst(Self.drivenLimit).forEach(WiFiPasswords.remove)
@@ -110,26 +126,76 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
     /// Asks iOS to join each network in turn, stopping at the first the phone ends up on.
     /// The driver enters a network's password the first time, or again when `askAgain` is set.
     /// iOS confirms each join with the driver; declining, or closing the password sheet, stops the run.
-    func join(_ candidates: [String], askAgain: Bool = false) {
-        guard joining == nil, !candidates.isEmpty else { return }
+    /// `search` is offered if none of them can be joined.
+    func join(_ candidates: [String], askAgain: Bool = false, search: Search) {
+        guard !busy, !candidates.isEmpty else { return }
         joining = candidates[0]
-        Task { await joinInOrder(candidates, askAgain: askAgain) }
+        Task { await joinInOrder(candidates, askAgain: askAgain, search: search) }
     }
 
-    /// The password sheet closed: the password entered (empty for an open network), or nil if there was none.
-    func answerPassword(_ password: String?) {
-        passwordAnswer?.resume(returning: password)
+    /// The password sheet closed: what was entered, or nil if the driver cancelled.
+    func answerPassword(_ entry: NetworkEntry?) {
+        passwordAnswer?.resume(returning: entry)
         passwordAnswer = nil
     }
 
-    private func askPassword(for ssid: String) async -> String? {
+    private func ask(_ request: PasswordRequest) async -> NetworkEntry? {
         await withCheckedContinuation { answer in
             passwordAnswer = answer
-            passwordRequest = PasswordRequest(ssid: ssid)
+            passwordRequest = request
         }
     }
 
-    private func joinInOrder(_ candidates: [String], askAgain: Bool) async {
+    /// Looks for a robot this phone doesn't know yet. iOS 18 and later list nearby ones in Apple's picker;
+    /// before that, or when nothing was picked, the driver enters how the name starts.
+    func find(_ search: Search) {
+        guard !busy else { return }
+        finding = true
+        Task {
+            var picked: String?
+            if #available(iOS 18.0, *) { picked = await RobotPicker.shared.pick(prefixes: search.prefixes) }
+            if let picked {
+                // Remembered now, because iOS may leave a robot out of the picker once it's been picked.
+                remember(picked)
+                finding = false
+                join([picked], search: search)
+            } else {
+                await joinByName(search)
+                finding = false
+                refresh()
+            }
+        }
+    }
+
+    private func joinByName(_ search: Search) async {
+        guard let entry = await ask(PasswordRequest(ssid: search.suggested, byName: true)) else { return }
+        let start = entry.name.trimmingCharacters(in: .whitespaces)
+        let config = entry.password.isEmpty
+            ? NEHotspotConfiguration(ssidPrefix: start)
+            : NEHotspotConfiguration(ssidPrefix: start, passphrase: entry.password, isWEP: false)
+        config.joinOnce = false
+        let manager = NEHotspotConfigurationManager.shared
+        var reason: String?
+        do {
+            try await manager.apply(config)
+        } catch {
+            let code = (error as NSError).code
+            if code == NEHotspotConfigurationError.userDenied.rawValue { return }
+            if code != NEHotspotConfigurationError.alreadyAssociated.rawValue { reason = error.localizedDescription }
+        }
+        if reason == nil, let ssid = await associated(where: { $0.hasPrefix(start) }) {
+            WiFiPasswords.save(entry.password, for: ssid)
+            remember(ssid)
+            return
+        }
+        manager.removeConfiguration(forSSID: start)
+        var message = "Couldn't join a network starting with \u{201C}\(start)\u{201D}. Check that Wi-Fi is on, "
+            + "the robot is powered and in range, and the name and password are right. Capital letters matter."
+        if let reason { message += " iOS said: \(reason)" }
+        joinFailure = Warning(title: "Couldn't Join", message: message, fix: .find(search))
+    }
+
+    private func joinInOrder(_ candidates: [String], askAgain: Bool, search: Search) async {
         defer {
             joining = nil
             refresh()
@@ -141,7 +207,7 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
             let saved = askAgain ? nil : WiFiPasswords.password(for: ssid)
             var entered: String?
             if saved == nil {
-                entered = await askPassword(for: ssid)
+                entered = await ask(PasswordRequest(ssid: ssid))?.password
                 if entered == nil { return }
             }
             let password = saved ?? entered ?? ""
@@ -160,7 +226,7 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
                     continue
                 }
             }
-            if await associated(with: ssid) {
+            if await associated(where: { $0 == ssid }) != nil {
                 // Kept only once it has worked, so a mistyped one is never remembered.
                 if let entered { WiFiPasswords.save(entered, for: ssid) }
                 return
@@ -171,16 +237,17 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
         var message = "Couldn't join \(names). Check that Wi-Fi is on, the robot is powered and in range, "
             + "and the password is right."
         if let reason { message += " iOS said: \(reason)" }
-        joinFailure = Warning(title: "Couldn't Join", message: message, fix: .enterPassword(candidates[0]))
+        joinFailure = Warning(title: "Couldn't Join", message: message, fix: .enterPassword(candidates[0]),
+                              otherFix: .find(search))
     }
 
     /// iOS can report a join as done without the phone joining, so read the network back to be sure.
-    private func associated(with ssid: String) async -> Bool {
+    private func associated(where matches: (String) -> Bool) async -> String? {
         for _ in 0..<6 {
-            if await NEHotspotNetwork.fetchCurrent()?.ssid == ssid { return true }
+            if let ssid = await NEHotspotNetwork.fetchCurrent()?.ssid, matches(ssid) { return ssid }
             try? await Task.sleep(for: .seconds(1))
         }
-        return false
+        return nil
     }
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -202,6 +269,27 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
         let message: String
         /// A one-tap change to Fether's own settings that would match the network, when there is one.
         var fix: Fix?
+        /// Offered under `fix`, when there's another way out.
+        var otherFix: Fix?
+    }
+
+    /// What a robot's network might be called.
+    struct Search: Equatable {
+        /// How the name most likely starts, given Fether's settings.
+        let suggested: String
+        /// Every start worth listing.
+        let prefixes: [String]
+
+        init(host: String, program: Program, team: String) {
+            let number = program.validTeam(team)
+            let onSystemcore = HostPreset.all.contains { $0.host == host.trimmingCharacters(in: .whitespaces) }
+            if let number, !onSystemcore {
+                suggested = program == .ftc ? "\(number)-" : "FRC-\(number)"
+            } else {
+                suggested = "SYSTEMCORE"
+            }
+            prefixes = ["SYSTEMCORE", "FRC-"] + (number.map { ["\($0)"] } ?? [])
+        }
     }
 
     enum Fix: Equatable {
@@ -211,6 +299,8 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
         case join([String])
         /// Asks for this network's password again, in case the last one was wrong, then joins it.
         case enterPassword(String)
+        /// Looks for a robot's network that this phone doesn't know yet.
+        case find(Search)
         /// Asks for the location access that shows the network name, or opens Settings once refused.
         case showName(denied: Bool)
 
@@ -219,6 +309,7 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
             case .useSystemcore: return "Use Systemcore AP"
             case let .showName(denied): return denied ? "Open Settings" : "Continue"
             case .enterPassword: return "Enter Password Again"
+            case .find: return "Find Robot Wi-Fi"
             case let .useRadio(p): return "Use \(p.rawValue) \(p.radioName)"
             case let .join(networks):
                 return networks.count == 1 ? "Join \u{201C}\(networks[0])\u{201D}" : "Join Previous Network"
@@ -242,7 +333,8 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
 
     /// Why the phone's Wi-Fi doesn't look like the robot's, or nil when it does or there's nothing to check.
     /// When no settings change would fix it, offers to rejoin a network the robot was driven on before,
-    /// trying only those that fit the current settings so a changed team never lands on an old radio.
+    /// trying only those that fit the current settings so a changed team never lands on an old radio,
+    /// and to look for one it hasn't been on.
     static func warning(for reading: Reading, host: String, program: Program, team: String,
                         driven: [String]) -> Warning? {
         guard var warning = diagnose(reading, host: host, program: program, team: team) else { return nil }
@@ -252,7 +344,9 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
             let candidates = driven.filter {
                 $0 != current && diagnose(.network($0), host: host, program: program, team: team) == nil
             }
-            if !candidates.isEmpty { warning.fix = .join(candidates) }
+            let find = Fix.find(Search(host: host, program: program, team: team))
+            warning.fix = candidates.isEmpty ? find : .join(candidates)
+            warning.otherFix = candidates.isEmpty ? nil : find
         }
         return warning
     }

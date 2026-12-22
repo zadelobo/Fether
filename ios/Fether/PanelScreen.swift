@@ -317,6 +317,25 @@ private struct ControllerReadout: View {
 
 // MARK: Troubleshooting
 
+/// The box around a text field in an InfoSheet.
+private struct SheetField<Content: View>: View {
+    let focused: Bool
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .font(.fetherData)
+            .foregroundStyle(Theme.porcelain)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 52)
+            .background(Theme.enamelRaised, in: RoundedRectangle(cornerRadius: Theme.radius))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius)
+                .stroke(focused ? Theme.outline : Theme.hairline, lineWidth: 1))
+    }
+}
+
 /// The ? that opens the troubleshooting sheet, on the Drive tab and the controller.
 struct TroubleshootingButton: View {
     @Environment(AppModel.self) private var model
@@ -346,20 +365,28 @@ struct InfoSheet: View {
     var action: String?
     /// The header button that closes without acting.
     var dismissLabel = "Done"
+    /// A second way out, under the main action.
+    var otherAction: String?
+    /// Adds a field for the start of a Wi-Fi network's name.
+    var networkName: Binding<String>?
     /// Adds a Wi-Fi password field above the action.
     var password: Binding<String>?
     var perform: () -> Void = {}
+    var performOther: () -> Void = {}
 
     private static let inset: CGFloat = 28
     /// The header's and the text's heights, once measured; the sheet is exactly as tall as both.
     @State private var headerHeight: CGFloat = 70
     @State private var textHeight: CGFloat = 200
-    @FocusState private var passwordFocused: Bool
+    private enum Field { case name, password }
+    @FocusState private var focus: Field?
 
-    /// iOS refuses Wi-Fi passwords under 8 characters; blank means an open network.
-    private var passwordTooShort: Bool {
-        guard let count = password?.wrappedValue.count else { return false }
-        return (1..<8).contains(count)
+    /// iOS refuses Wi-Fi passwords under 8 characters (blank means an open network)
+    /// and starts of names under 3.
+    private var entryValid: Bool {
+        if let name = networkName?.wrappedValue, name.trimmingCharacters(in: .whitespaces).count < 3 { return false }
+        guard let count = password?.wrappedValue.count else { return true }
+        return count == 0 || count >= 8
     }
 
     private func act() {
@@ -391,30 +418,42 @@ struct InfoSheet: View {
                         .font(.fetherBody)
                         .foregroundStyle(Theme.porcelain)
                         .fixedSize(horizontal: false, vertical: true)
+                    if let networkName {
+                        SheetField(focused: focus == .name) {
+                            TextField("", text: networkName,
+                                      prompt: Text("SYSTEMCORE").foregroundStyle(Theme.porcelainDim))
+                                .focused($focus, equals: .name)
+                                .submitLabel(.next)
+                                .onSubmit { focus = .password }
+                                .accessibilityLabel("Start of the network name")
+                        }
+                    }
                     if let password {
-                        SecureField("", text: password,
-                                    prompt: Text("Password").foregroundStyle(Theme.porcelainDim))
-                            .focused($passwordFocused)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .submitLabel(.join)
-                            .onSubmit { if !passwordTooShort { act() } }
-                            .font(.fetherData)
-                            .foregroundStyle(Theme.porcelain)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 52)
-                            .background(Theme.enamelRaised, in: RoundedRectangle(cornerRadius: Theme.radius))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.radius)
-                                .stroke(passwordFocused ? Theme.outline : Theme.hairline, lineWidth: 1))
-                            .accessibilityLabel("Wi-Fi password")
-                            .onAppear { passwordFocused = true }
+                        SheetField(focused: focus == .password) {
+                            SecureField("", text: password,
+                                        prompt: Text("Password").foregroundStyle(Theme.porcelainDim))
+                                .focused($focus, equals: .password)
+                                .submitLabel(.join)
+                                .onSubmit { if entryValid { act() } }
+                                .accessibilityLabel("Wi-Fi password")
+                        }
+                        .onAppear { focus = .password }
                     }
                     if let action {
                         Button(action: act) {
                             Text(action).frame(maxWidth: .infinity)
                         }
                         .buttonStyle(InkButtonStyle(height: 50))
-                        .disabled(passwordTooShort)
+                        .disabled(!entryValid)
+                    }
+                    if let otherAction {
+                        Button {
+                            dismiss()
+                            performOther()
+                        } label: {
+                            Text(otherAction).frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(InkButtonStyle(height: 50))
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -47,6 +47,8 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         NSLocalNetworkUsageDescription: "Fether connects to your robot on your local network so you can drive it."
         NSLocationWhenInUseUsageDescription: "iOS shows Fether the Wi-Fi network name only with location access, so the controller can tell you when you're not on the robot's network. Fether never reads or stores where you are."
+        # Apple's picker of nearby robots (RobotPicker, iOS 18 and later).
+        NSAccessorySetupKitSupports: [WiFi]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         GCSupportsControllerUserInteraction: true
