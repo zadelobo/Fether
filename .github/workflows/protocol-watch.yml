@@ -141,14 +141,8 @@ jobs:
           BR=$(python3 "$RUNNER_TEMP/pw-tools/github_report.py" find-pr)
           if [ -n "$BR" ]; then
             git fetch -q origin "$BR" && git worktree add -q "$RUNNER_TEMP/prb" FETCH_HEAD
-            # Check the PR's Fether code with main's checker, so an older branch is judged by today's rules.
-            # Only a PR that changes the checker itself is checked with its own copy.
-            if git diff --quiet "$GITHUB_SHA"...FETCH_HEAD -- tools/protocol-watch/check.py; then
-              CHECKER="$RUNNER_TEMP/pw-tools/check.py"
-            else
-              CHECKER="$RUNNER_TEMP/prb/tools/protocol-watch/check.py"
-            fi
-            python3 "$CHECKER" --daily --repo "$RUNNER_TEMP/prb" ${PREV:+--state "$PREV"} --out "$RUNNER_TEMP/pr-status.json" || true
+            # Main's checker, trace, baseline and probe judge the PR, never its own copies.
+            python3 "$RUNNER_TEMP/pw-tools/check.py" --daily --repo "$RUNNER_TEMP/prb" ${PREV:+--state "$PREV"} --out "$RUNNER_TEMP/pr-status.json" || true
           fi
 
       - name: Issue and final status
