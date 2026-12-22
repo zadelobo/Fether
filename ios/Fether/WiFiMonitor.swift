@@ -28,6 +28,8 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
     /// The driver is looking for a robot's network, before there's one to join.
     private(set) var finding = false
     var busy: Bool { finding || joining != nil }
+    /// The network iOS is being asked to join right now, not while the driver is still entering its password.
+    var joiningNow: String? { passwordRequest == nil ? joining : nil }
     /// Why the last join ended with the phone on none of the networks tried; cleared once shown.
     var joinFailure: Warning?
     /// Puts a line in the Log tab. Never given a password.
@@ -58,6 +60,7 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
 
     override init() {
         super.init()
+        WiFiPasswords.clearFromEarlierInstall()
         location.delegate = self
         reading = Self.reading(for: location.authorizationStatus)
     }

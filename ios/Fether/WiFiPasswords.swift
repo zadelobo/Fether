@@ -25,9 +25,21 @@ enum WiFiPasswords {
         SecItemDelete(item(ssid) as CFDictionary)
     }
 
+    /// The Keychain outlives the app, so a new install would join with an old password without asking.
+    /// Settings go with the app, which is how a new install is told apart.
+    static func clearFromEarlierInstall() {
+        let key = "wifiPasswordsAreFromThisInstall"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                       kSecAttrService as String: service] as CFDictionary)
+        UserDefaults.standard.set(true, forKey: key)
+    }
+
+    private static let service = "Fether Wi-Fi"
+
     private static func item(_ ssid: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "Fether Wi-Fi",
+         kSecAttrService as String: service,
          kSecAttrAccount as String: ssid]
     }
 }
