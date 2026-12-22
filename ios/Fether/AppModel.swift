@@ -321,7 +321,7 @@ final class AppModel {
                             driven: wifi.drivenNetworks)
     }
 
-    private var wifiSearch: WiFiMonitor.Search { .init(host: host, program: program, team: teamNumber) }
+    private var wifiSearch: WiFiMonitor.Search { .init(program: program, team: teamNumber) }
 
     func applyWiFiFix(_ fix: WiFiMonitor.Fix) {
         switch fix {
