@@ -91,14 +91,15 @@ def versions(app):
     return get_all(f"/v1/apps/{app}/appStoreVersions", {"filter[platform]": "IOS", "limit": 200})
 
 
-def next_version(app, tag):
+def next_version(app, tag, app_version=None):
     # A version that is still editable was never released: version_for() uses it, so its number is not used up.
     known = [vtuple(v["attributes"]["versionString"]) for v in versions(app)
              if v["attributes"].get("appVersionState") not in EDITABLE]
     if tag:
         known.append(vtuple(tag))
     major, minor, patch = max(known) if known else (1, 0, 0)
-    return f"{major}.{minor}.{patch + 1}"
+    # ios/project.yml names a version ahead of the next patch when a person starts a new minor or major one.
+    return ".".join(map(str, max((major, minor, patch + 1), vtuple(app_version or "0"))))
 
 
 def build_state(app, version, build):
@@ -111,7 +112,7 @@ def plan(args):
     app = env("ASC_APP_ID")
     version, build = args.recorded_version, args.recorded_build
     if not version:
-        version, build, upload = next_version(app, args.tag), args.new_build, True
+        version, build, upload = next_version(app, args.tag, args.app_version), args.new_build, True
     else:
         have = build_state(app, version, build)[0] if build else "NOT_YET_VISIBLE"
         if have in ("FAILED", "INVALID"):
@@ -271,6 +272,7 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd", required=True)
     n = sub.add_parser("plan")
     n.add_argument("--tag", default="", help="newest v* git tag")
+    n.add_argument("--app-version", help="MARKETING_VERSION in ios/project.yml: used when it is ahead of the next patch")
     n.add_argument("--new-build", required=True)
     for o in ("version", "build", "step"):
         n.add_argument(f"--recorded-{o}", default="")
