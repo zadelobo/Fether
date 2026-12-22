@@ -325,6 +325,8 @@ final class AppModel {
         switch fix {
         case let .join(networks):
             wifi.join(networks)
+        case let .enterPassword(ssid):
+            wifi.join([ssid], askAgain: true)
         case .showName:
             wifi.tap()
         case .useSystemcore:

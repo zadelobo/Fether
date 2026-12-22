@@ -25,13 +25,21 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
     /// The network a join is being tried on, while one is.
     private(set) var joining: String?
     /// Why the last join ended with the phone on none of the networks tried; cleared once shown.
-    var joinFailure: String?
+    var joinFailure: Warning?
+    /// The network whose password the driver is being asked for, while the sheet is up.
+    var passwordRequest: PasswordRequest?
+
+    struct PasswordRequest: Identifiable {
+        var id: String { ssid }
+        let ssid: String
+    }
 
     private static let drivenKey = "drivenNetworks"
     private static let drivenLimit = 5
 
     @ObservationIgnored private let location = CLLocationManager()
     @ObservationIgnored private var polling: Task<Void, Never>?
+    @ObservationIgnored private var passwordAnswer: CheckedContinuation<String?, Never>?
 
     override init() {
         super.init()
@@ -94,26 +102,52 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
         guard case let .network(ssid) = reading else { return }
         var list = drivenNetworks.filter { $0 != ssid }
         list.insert(ssid, at: 0)
+        list.dropFirst(Self.drivenLimit).forEach(WiFiPasswords.remove)
         drivenNetworks = Array(list.prefix(Self.drivenLimit))
         UserDefaults.standard.set(drivenNetworks, forKey: Self.drivenKey)
     }
 
     /// Asks iOS to join each network in turn, stopping at the first the phone ends up on.
-    /// iOS confirms each one with the driver; declining stops the run.
-    func join(_ candidates: [String]) {
+    /// The driver enters a network's password the first time, or again when `askAgain` is set.
+    /// iOS confirms each join with the driver; declining, or closing the password sheet, stops the run.
+    func join(_ candidates: [String], askAgain: Bool = false) {
         guard joining == nil, !candidates.isEmpty else { return }
-        Task { await joinInOrder(candidates) }
+        joining = candidates[0]
+        Task { await joinInOrder(candidates, askAgain: askAgain) }
     }
 
-    private func joinInOrder(_ candidates: [String]) async {
+    /// The password sheet closed: the password entered (empty for an open network), or nil if there was none.
+    func answerPassword(_ password: String?) {
+        passwordAnswer?.resume(returning: password)
+        passwordAnswer = nil
+    }
+
+    private func askPassword(for ssid: String) async -> String? {
+        await withCheckedContinuation { answer in
+            passwordAnswer = answer
+            passwordRequest = PasswordRequest(ssid: ssid)
+        }
+    }
+
+    private func joinInOrder(_ candidates: [String], askAgain: Bool) async {
         defer {
             joining = nil
             refresh()
         }
         let manager = NEHotspotConfigurationManager.shared
+        var reason: String?
         for ssid in candidates {
             joining = ssid
-            let config = NEHotspotConfiguration(ssid: ssid)
+            let saved = askAgain ? nil : WiFiPasswords.password(for: ssid)
+            var entered: String?
+            if saved == nil {
+                entered = await askPassword(for: ssid)
+                if entered == nil { return }
+            }
+            let password = saved ?? entered ?? ""
+            let config = password.isEmpty
+                ? NEHotspotConfiguration(ssid: ssid)
+                : NEHotspotConfiguration(ssid: ssid, passphrase: password, isWEP: false)
             config.joinOnce = false // a join-once network drops when Fether goes to the background
             do {
                 try await manager.apply(config)
@@ -121,16 +155,23 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
                 let code = (error as NSError).code
                 if code == NEHotspotConfigurationError.userDenied.rawValue { return }
                 if code != NEHotspotConfigurationError.alreadyAssociated.rawValue {
+                    reason = error.localizedDescription
                     manager.removeConfiguration(forSSID: ssid)
                     continue
                 }
             }
-            if await associated(with: ssid) { return }
+            if await associated(with: ssid) {
+                // Kept only once it has worked, so a mistyped one is never remembered.
+                if let entered { WiFiPasswords.save(entered, for: ssid) }
+                return
+            }
             manager.removeConfiguration(forSSID: ssid)
         }
         let names = candidates.map { "\u{201C}\($0)\u{201D}" }.joined(separator: ", ")
-        joinFailure = "Couldn't join \(names). Check that Wi-Fi is on and the robot is powered and in range. "
-            + "If the network has a password, join it in iOS Settings > Wi-Fi."
+        var message = "Couldn't join \(names). Check that Wi-Fi is on, the robot is powered and in range, "
+            + "and the password is right."
+        if let reason { message += " iOS said: \(reason)" }
+        joinFailure = Warning(title: "Couldn't Join", message: message, fix: .enterPassword(candidates[0]))
     }
 
     /// iOS can report a join as done without the phone joining, so read the network back to be sure.
@@ -168,6 +209,8 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
         case useRadio(Program)
         /// Networks the robot has been driven on before that fit the current settings, most recent first.
         case join([String])
+        /// Asks for this network's password again, in case the last one was wrong, then joins it.
+        case enterPassword(String)
         /// Asks for the location access that shows the network name, or opens Settings once refused.
         case showName(denied: Bool)
 
@@ -175,6 +218,7 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
             switch self {
             case .useSystemcore: return "Use Systemcore AP"
             case let .showName(denied): return denied ? "Open Settings" : "Continue"
+            case .enterPassword: return "Enter Password Again"
             case let .useRadio(p): return "Use \(p.rawValue) \(p.radioName)"
             case let .join(networks):
                 return networks.count == 1 ? "Join \u{201C}\(networks[0])\u{201D}" : "Join Previous Network"
