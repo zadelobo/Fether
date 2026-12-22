@@ -99,7 +99,8 @@ struct ContentView: View {
                       action: "Join",
                       dismissLabel: "Cancel",
                       networkName: request.byName ? $wifiEntry.name : nil,
-                      password: $wifiEntry.password) { passwordEntered = true }
+                      password: $wifiEntry.password,
+                      perform: { passwordEntered = true })
                 .onAppear { wifiEntry.name = request.ssid }
         }
         // Not an alert: iOS aligns an alert's title to the leading edge.
@@ -115,7 +116,8 @@ struct ContentView: View {
             InfoSheet(title: "Restart onboarding?",
                       message: "The first-launch tour runs again. Your settings are kept.",
                       action: "Restart",
-                      dismissLabel: "Cancel") { model.restartOnboarding() }
+                      dismissLabel: "Cancel",
+                      perform: { model.restartOnboarding() })
         }
         .onChange(of: model.gamepads.active?.id) { old, new in
             guard new == nil, old != nil else { return }
