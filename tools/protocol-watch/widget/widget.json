@@ -2,12 +2,12 @@
  "skill": "070e2f67.cdd7949a",
  "harness": "1.1",
  "name": "Fether protocol",
- "prompt": "A widget linked to an automated check for the newest Driver Station software and Systemcore image. When there is a new version, confirm changes to the robot communication protocol that may affect Fether. Green: up to date and works with the current versions. Blue: a fix is merged and waiting for App Store review or release. Yellow: minor changes that can be confirmed to work without a robot, PR generated. Orange: major changes that need a physical robot test to approve, PR generated. Red: changes for which a solution or PR cannot be generated for any reason.",
+ "prompt": "A widget linked to an automated check for the newest Driver Station software and Systemcore image. When there is a new version, confirm changes to the robot communication protocol that may affect Fether. Green: up to date and works with the current versions in simulation. Blue: a fix is merged and waiting for App Store review or release. Attention (teal): App Review rejected the merged fix, or its release failed. Yellow: minor changes that can be confirmed to work without a robot, PR generated. Orange: major changes that need a physical robot test to approve, PR generated. Red: changes for which a solution or PR cannot be generated for any reason. Unknown (gray): the check itself could not run. Copy the versions from the status JSON's latest, simulated and robot_tested into ds, dsSimulated, dsRobotTested, systemcore, systemcoreSimulated, systemcoreRobotTested, mrclib, mrclibSimulated and mrclibRobotTested, and its checked_at into checked_at.",
  "look": {
   "level": 2,
   "style": "Plain card",
   "idea": "Do new DS or Systemcore releases break Fether",
-  "hero": "A status lamp in green, blue, yellow, orange or red",
+  "hero": "A status lamp in green, blue, teal, yellow, orange, red or gray",
   "archetype": "level",
   "palette": "white card, ink, status color",
   "type": "default"

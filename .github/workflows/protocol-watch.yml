@@ -428,7 +428,10 @@ jobs:
           # The new PR's grade is the patch's: open-pr checked that both are the same tree.
           if [ -n "$NEW_SHA" ]; then GRADED="$NEW_SHA" GRADE="$RUNNER_TEMP/pw-validate/patch-status.json"
           else GRADED="$PR_SHA" GRADE="$RUNNER_TEMP/pw-grade-pr/pr-status.json"; fi
-          python3 tools/protocol-watch/github_report.py report --status "$RUNNER_TEMP/pw-check/status.json" \
+          # The check job died: the report still says so, with the history of the last published status.
+          PREV="$RUNNER_TEMP/prev.json"
+          [ -f "$RUNNER_TEMP/pw-check/status.json" ] || curl -fsS --retry 3 -o "$PREV" "$STATUS_URL" || true
+          python3 tools/protocol-watch/github_report.py report --status "$RUNNER_TEMP/pw-check/status.json" --prev "$PREV" \
             --pr-status "$GRADE" --pr-sha "$GRADED" --out "$RUNNER_TEMP/out/final.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

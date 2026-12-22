@@ -7,17 +7,19 @@ drives mrclib's simulated daemon with fether-cli and compares what it decodes
 with the trace recorded against the version Fether was verified on.
 
 Writes a status JSON (see README.md) with a verdict:
-  green   no new release, or a new release that decodes Fether exactly as before
-  orange  a new release with signs that may matter (changelog, new daemon
-          messages, API bump, version mismatch) or a check that could not run
-  red     the new daemon decodes Fether differently or not at all
+  green    no new release, or a new release that decodes Fether exactly as before
+  red      the new daemon decodes Fether differently or not at all, or behaves
+           differently in the test (a finding at level break or change)
+  unknown  the check itself could not run, which says nothing about Fether
+           (only findings at level error)
 
     python3 check.py [--state STATE.json] [--out status.json] [--force]
                      [--mrclib VERSION] [--record-trace]
 
---state is the previous status JSON (its verified versions and history);
+--state is the previous status JSON (its simulated versions and history);
 without it baseline.json is used. --accept, after a human review, moves the
-verified versions to that state's latest ones before checking.
+simulated versions to that state's latest ones before checking. Nothing here
+moves robot_tested: only a reviewed commit to baseline.json does.
 --force runs the conformance test even when nothing is new. --daily also runs
 FetherCore's tests, so the checked-out Fether code is tested every time.
 --record-trace writes expected_trace.json from the run (use with the baseline
@@ -42,6 +44,9 @@ import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from findings import error_keys, overall  # noqa: E402
+
 REPO = HERE.parent.parent
 PKG = REPO / "ios" / "Packages" / "FetherCore"
 WORK = Path(os.environ.get("PROTOCOL_WATCH_WORK", "/tmp/protocol-watch"))
@@ -376,41 +381,45 @@ def conformance(d: Path, cli: Path) -> dict:
 
 # ---------------------------------------------------------------- main
 
-def release_links(latest: dict, verified: dict, mrclib_tested: str | None) -> dict:
-    ds = latest.get("ds") or verified.get("ds", "")
-    sc = latest.get("systemcore_beta") or verified.get("systemcore_beta", "")
-    lib = mrclib_tested or latest.get("mrclib") or verified.get("mrclib", "")
-    return {
-        "ds": {"version": ds, "url": f"{DS_REPO}/releases/tag/{ds}"},
-        "systemcore": {"version": sc, "url": f"{SC_REPO}/releases/tag/{sc}"},
-        "mrclib": {"version": lib, "url": f"{MAVEN}/{lib}/"},
-        "ds_verified": {"version": verified.get("ds", ""), "url": f"{DS_REPO}/releases/tag/{verified.get('ds', '')}"},
-        "systemcore_verified": {"version": verified.get("systemcore_beta", ""),
-                                "url": f"{SC_REPO}/releases/tag/{verified.get('systemcore_beta', '')}"},
-        "systemcore_alpha": {"version": latest.get("systemcore_alpha", ""),
-                             "url": f"{SC_REPO}/releases/tag/{latest.get('systemcore_alpha', '')}"},
-        "systemcore_alpha_verified": {"version": verified.get("systemcore_alpha", ""),
-                                      "url": f"{SC_REPO}/releases/tag/{verified.get('systemcore_alpha', '')}"},
-        "wpilib": {"version": latest.get("wpilib", ""), "url": f"{WPILIB_REPO}/releases/tag/{latest.get('wpilib', '')}"},
-        "wpilib_verified": {"version": verified.get("wpilib", ""),
-                            "url": f"{WPILIB_REPO}/releases/tag/{verified.get('wpilib', '')}"},
-    }
+def release_links(latest: dict, simulated: dict, robot_tested: dict, mrclib_tested: str | None) -> dict:
+    def tag(repo: str, v: str) -> dict:
+        return {"version": v, "url": f"{repo}/releases/tag/{v}"} if v else {"version": "", "url": ""}
+    lib = mrclib_tested or latest.get("mrclib") or simulated.get("mrclib", "")
+    repos = {"ds": (DS_REPO, "ds"), "systemcore": (SC_REPO, "systemcore_beta"),
+             "systemcore_alpha": (SC_REPO, "systemcore_alpha"), "wpilib": (WPILIB_REPO, "wpilib")}
+    out = {"mrclib": {"version": lib, "url": f"{MAVEN}/{lib}/"}}
+    for name, (repo, key) in repos.items():
+        # What was tested: the newest release, or the last one known when the newest could not be read.
+        fallback = simulated.get(key, "") if name in ("ds", "systemcore") else ""
+        out[name] = tag(repo, latest.get(key) or fallback)
+        out[f"{name}_simulated"] = tag(repo, simulated.get(key, ""))
+        out[f"{name}_robot_tested"] = tag(repo, robot_tested.get(key, ""))
+    return out
 
 
-def reference(latest: dict, verified: dict, mrclib_tested: str | None) -> tuple[dict, str]:
+def reference(latest: dict, simulated: dict, robot_tested: dict, mrclib_tested: str | None) -> tuple[dict, str]:
     """Links to the releases under test, and the same as a Markdown block for PR and issue bodies."""
-    L = release_links(latest, verified, mrclib_tested)
+    L = release_links(latest, simulated, robot_tested, mrclib_tested)
+    link = lambda x: f"[{x['version']}]({x['url']})" if x["version"] else "none"
+    row = lambda title, k: f"| {title} | {link(L[k])} | {link(L[f'{k}_simulated'])} | {link(L[f'{k}_robot_tested'])} |"
     md = "\n".join([
         "### Tested with",
         "",
-        "| | Tested | Last verified |",
-        "| --- | --- | --- |",
-        f"| Driver Station | [{L['ds']['version']}]({L['ds']['url']}) | [{L['ds_verified']['version']}]({L['ds_verified']['url']}) |",
-        f"| Systemcore image | [{L['systemcore']['version']}]({L['systemcore']['url']}) | "
-        f"[{L['systemcore_verified']['version']}]({L['systemcore_verified']['url']}) |",
-        f"| mrclib (simulated daemon) | [{L['mrclib']['version']}]({L['mrclib']['url']}) | {verified.get('mrclib', '')} |",
+        "| | Tested now, simulated | Last simulated pass | Confirmed on a robot |",
+        "| --- | --- | --- | --- |",
+        row("Driver Station", "ds"),
+        row("Systemcore image", "systemcore"),
+        f"| mrclib (simulated daemon) | {link(L['mrclib'])} | {simulated.get('mrclib', '')} | {robot_tested.get('mrclib', '')} |",
     ])
     return L, md
+
+
+def load_versions(state: dict, baseline: dict) -> tuple[dict, dict]:
+    """(simulated, robot_tested). simulated: the newest versions a green run passed with, carried by the published
+    status, which had only "verified" for it before. robot_tested: baseline.json alone, whatever the state says.
+    A state may predate a version (WPILib was added later): the baseline fills the gap."""
+    simulated = {**baseline["simulated"], **(state.get("simulated") or state.get("verified") or {})}
+    return simulated, dict(baseline["robot_tested"])
 
 
 def from_widget(w: dict) -> dict:
@@ -428,16 +437,16 @@ def from_widget(w: dict) -> dict:
             return v
     def ds(v: str) -> str:
         return v if not v or v.startswith("v") else "v" + v
-    names = {"g": "green", "b": "blue", "y": "yellow", "o": "orange", "r": "red"}
-    verified = {"ds": ds(w.get("dsVerified", "")), "systemcore_beta": sc(w.get("systemcoreVerified", "")),
-                "mrclib": lib(w.get("mrclibVerified", ""))}
+    names = {"g": "green", "b": "blue", "y": "yellow", "o": "orange", "r": "red", "a": "attention", "u": "unknown"}
+    was = lambda k: w.get(f"{k}Simulated") or w.get(f"{k}Verified", "")  # Verified: the name before the two sets
+    simulated = {"ds": ds(was("ds")), "systemcore_beta": sc(was("systemcore")), "mrclib": lib(was("mrclib"))}
     latest = {"ds": ds(w.get("ds", "")), "systemcore_beta": sc(w.get("systemcore", "")), "mrclib": lib(w.get("mrclib", ""))}
-    try:  # the widget does not track alpha hardware: take its newest as verified
-        verified["systemcore_alpha"] = latest_systemcore(ls_tags(SC_REPO), "alpha")
+    try:  # the widget does not track alpha hardware: take its newest as simulated
+        simulated["systemcore_alpha"] = latest_systemcore(ls_tags(SC_REPO), "alpha")
     except Exception:
         pass
     hist = [{"at": "", "status": names.get(h, h)} for h in (w.get("history") or [])]
-    return {"verified": {k: v for k, v in verified.items() if v}, "latest": {k: v for k, v in latest.items() if v},
+    return {"simulated": {k: v for k, v in simulated.items() if v}, "latest": {k: v for k, v in latest.items() if v},
             "history": hist}
 
 def main(argv: list[str] | None = None) -> int:
@@ -452,7 +461,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repo", type=Path,
                     help="test the Fether code in this checkout (default: the one holding this script)")
     ap.add_argument("--accept", action="store_true",
-                    help="after review: treat the latest versions as verified, then check")
+                    help="after review: treat the latest versions as simulated, then check")
     args = ap.parse_args(argv)
     if args.repo:
         global REPO, PKG
@@ -462,27 +471,22 @@ def main(argv: list[str] | None = None) -> int:
 
     baseline = json.loads((HERE / "baseline.json").read_text())
     state = json.loads(args.state.read_text()) if args.state else {}
-    if "dsVerified" in state:
+    if "dsVerified" in state or "dsSimulated" in state:
         state = from_widget(state)
-    # A state may predate a verified version (WPILib was added later): the baseline fills the gap.
-    verified = {**baseline["verified"], **(state.get("verified") or {})}
+    simulated, robot_tested = load_versions(state, baseline)
     history = list(state.get("history") or [])
     if args.accept and state.get("latest"):
-        verified.update({k: v for k, v in state["latest"].items() if k in verified})
+        simulated.update({k: v for k, v in state["latest"].items() if k in simulated})
     expected = json.loads((HERE / "expected_trace.json").read_text()) if (HERE / "expected_trace.json").exists() else None
 
     findings: list[dict] = []
-    status = "green"
 
     # Finding levels: "break" (Fether no longer works with the new release), "change" (the new release behaves
     # differently in the test and Fether should follow), "error" (the check itself could not run), "info" (context
-    # only). Any break, change or error means a fix is needed: the check alone reports red, and the workflow turns
-    # that yellow or orange once a fix PR clears it (see FIXING.md).
+    # only). A break or change makes the check red, and the workflow turns that yellow or orange once a fix PR clears
+    # it. Errors alone make it unknown (see FIXING.md).
     def find(level: str, text: str) -> None:
-        nonlocal status
         findings.append({"level": level, "text": text})
-        if level in ("break", "change", "error"):
-            status = "red"
 
     latest: dict[str, str] = {}
     try:
@@ -502,13 +506,13 @@ def main(argv: list[str] | None = None) -> int:
 
     labels = {"ds": "Driver Station", "systemcore_beta": "Systemcore image (official/beta hardware)",
               "systemcore_alpha": "Systemcore image (alpha hardware)", "mrclib": "mrclib (DS server library)"}
-    new = {k: v for k, v in latest.items() if k in labels and v and v != verified.get(k)}
+    new = {k: v for k, v in latest.items() if k in labels and v and v != simulated.get(k)}
     for k, v in new.items():
-        findings.append({"level": "info", "text": f"New {labels[k]}: {v} (verified: {verified.get(k)})"})
+        findings.append({"level": "info", "text": f"New {labels[k]}: {v} (last simulated pass: {simulated.get(k)})"})
 
     if "systemcore_beta" in new:
         try:
-            for line in systemcore_changelog_since(verified["systemcore_beta"]):
+            for line in systemcore_changelog_since(simulated["systemcore_beta"]):
                 findings.append({"level": "info", "text": f"Systemcore changelog mentions the DS link: {line}"})
         except Exception as e:
             findings.append({"level": "info", "text": f"Could not read the Systemcore changelog: {e}"})
@@ -538,7 +542,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             ensure_docker()
             cli = build_cli()
-            v = latest.get("mrclib") or verified["mrclib"]
+            v = latest.get("mrclib") or simulated["mrclib"]
             d = get_mrclib(v)
             log(f"conformance against mrclib {v}")
             result = conformance(d, cli)
@@ -591,8 +595,9 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as e:
             find("error", f"Conformance test could not run: {e}")
 
-    headline = ("Fether works with the latest releases" if status == "green"
-                else "Fether needs a fix for the latest release")
+    status = overall(findings)
+    headline = {"green": "Fether works with the latest releases in simulation", "unknown": "The check could not run",
+                "red": "Fether needs a fix for the latest release"}[status]
     if status == "green" and not new:
         headline = "No new Driver Station or Systemcore release"
     out = {
@@ -601,16 +606,18 @@ def main(argv: list[str] | None = None) -> int:
         "checked_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
         "latest": latest,
         # WPILib is not tested and never counts as new; on green it moves with the others, by release date.
-        "verified": verified if status != "green" else {**verified, **{k: latest[k] for k in [*labels, "wpilib"]
-                                                                       if latest.get(k)}},
+        "simulated": simulated if status != "green" else {**simulated, **{k: latest[k] for k in [*labels, "wpilib"]
+                                                                          if latest.get(k)}},
+        "robot_tested": robot_tested,
         "new": new,
         "findings": findings,
         "conformance": {k: result[k] for k in ("mrclib", "api_version", "drop_cutoff_ms", "teleop_opmode",
                                                "supports_opmodes", "daemon_notes", "hard") if k in result}
         if result else None,
     }
-    out["links"], out["report_md"] = reference(latest, verified, result.get("mrclib") if result else None)
-    history.append({"at": out["checked_at"], "status": status, "accepted": bool(args.accept)})
+    out["links"], out["report_md"] = reference(latest, simulated, robot_tested, result.get("mrclib") if result else None)
+    history.append({"at": out["checked_at"], "status": status, "accepted": bool(args.accept),
+                    "errors": error_keys(out)})  # an error that repeats in the next run gets a fix attempt and an issue
     out["history"] = history[-30:]
     args.out.write_text(json.dumps(out, indent=2) + "\n")
     print(json.dumps({"status": status, "headline": headline, "findings": len(findings)}))

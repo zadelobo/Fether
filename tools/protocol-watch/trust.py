@@ -90,3 +90,29 @@ def defang(text: str) -> str:
     text = re.sub(r"<!--", "&lt;!--", text or "")
     text = re.sub(r"@(?=\w)", "@\u200b", text)
     return re.sub(r"#(?=\d)", "#\u200b", text)
+
+
+# ---------------------------------------------------------------- the release's progress
+
+# release.yml records each step of a release as a commit status on the commit it ships. Anyone can read it, only a
+# token of this repository can write it, and it stays when a run fails, so a re-run and the daily report can both use
+# it. See ../release/README.md.
+RELEASE_CONTEXT = "release/app-store"
+# App Store Connect states in which App Review has turned a version down.
+REJECTED = ("REJECTED", "METADATA_REJECTED", "INVALID_BINARY")
+REFS = re.compile(r"(?i)\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?|refs?)\s*:?\s+#(\d+)")
+
+
+def referenced_issues(pr: dict) -> list[int]:
+    return list(dict.fromkeys(int(x) for x in REFS.findall(pr.get("body") or "")))
+
+
+def release_state(gh: Gh, sha: str) -> dict | None:
+    """The newest recorded step for a commit: state (pending, success or failure), version, build, step, detail."""
+    for s in pages(gh, f"/commits/{sha}/statuses"):  # newest first
+        if s.get("context") == RELEASE_CONTEXT and allowed(s.get("creator")):
+            fields, _, detail = (s.get("description") or "").partition(" | ")
+            got = dict(re.findall(r"(version|build|step)=(\S+)", fields))
+            return {"state": s["state"], "version": got.get("version"), "build": got.get("build"), "step": got.get("step"),
+                    "detail": detail, "at": s.get("created_at")}
+    return None

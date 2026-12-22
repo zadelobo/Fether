@@ -35,7 +35,6 @@ REPO = os.environ.get("GITHUB_REPOSITORY", "zadelobo/Fether")
 API = f"https://api.github.com/repos/{REPO}"
 WATCH = "protocol-watch"
 AWAITING = "awaiting-release"
-REFS = re.compile(r"(?i)\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?|refs?)\s*:?\s+#(\d+)")
 STORE = "https://apps.apple.com/app/fether-robot-control/id6848372530"
 RUN_URL = (f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{REPO}/actions/runs/"
            f"{os.environ.get('GITHUB_RUN_ID', '')}")
@@ -84,7 +83,7 @@ def gate(args):
         return
     paths = trust.changed_paths(gh, pr["number"])
     issues = []
-    for n in dict.fromkeys(int(x) for x in REFS.findall(pr.get("body") or "")):
+    for n in trust.referenced_issues(pr):
         it = gh("GET", f"/issues/{n}")
         if "pull_request" not in it and WATCH in {l["name"] for l in it.get("labels", [])}:
             issues.append(n)
@@ -128,6 +127,11 @@ def resolve(args):
 STORE_MARK = re.compile(r"<!-- release:store -->.*?<!-- /release:store -->", re.S)
 
 
+def submitted_text(version):
+    return (f"Fether {version} is submitted to App Review and is released on the [App Store]({STORE}) as soon as "
+            f"Apple approves it.")
+
+
 def store_block(text):
     return f"<!-- release:store -->\n{text}\n<!-- /release:store -->"
 
@@ -149,8 +153,7 @@ def publish(args):
     if tracked:
         lines.append(f"- Fixes the protocol watch findings in {tracked}")
     lines += ["", "## Install", "",
-              store_block(f"Fether {args.version} is submitted to App Review and is released on the "
-                          f"[App Store]({STORE}) as soon as Apple approves it."),
+              store_block(submitted_text(args.version)),
               "", "To build it from source instead, see "
               "[Getting started](https://github.com/zadelobo/Fether#getting-started)."]
     if prev:
@@ -160,16 +163,29 @@ def publish(args):
     print(f"Published release {tag} on {args.sha[:7]}")
 
 
-def mark_live(version):
+def set_store_block(version, text):
     try:
         rel = gh("GET", f"/releases/tags/v{version}")
     except RuntimeError:
         return
-    body = rel.get("body") or ""
-    done = store_block(f"Fether {version} is live on the [App Store]({STORE}).")
-    if STORE_MARK.search(body) and done not in body:
-        gh("PATCH", f"/releases/{rel['id']}", {"body": STORE_MARK.sub(lambda _: done, body)})
-        print(f"Release v{version}: marked live")
+    body, block = rel.get("body") or "", store_block(text)
+    if trust.allowed(rel.get("author")) and STORE_MARK.search(body) and block not in body and "is live on the" not in body:
+        gh("PATCH", f"/releases/{rel['id']}", {"body": STORE_MARK.sub(lambda _: block, body)})
+        print(f"Release v{version}: {text.splitlines()[0]}")
+
+
+def mark_live(version):
+    set_store_block(version, f"Fether {version} is live on the [App Store]({STORE}).")
+
+
+def mark_review(version, state):
+    """Keeps App Review's word on the release itself, where the daily status reads it: a rejection turns the status
+    to attention, and a resubmission turns it back."""
+    if not re.fullmatch(r"[A-Z_]+", state or ""):
+        return
+    text = (f"App Review did not approve Fether {version} ({state}). The fix is not on the App Store yet."
+            if state in trust.REJECTED else submitted_text(version))
+    set_store_block(version, f"{text}\n<!-- release:review={state} -->")
 
 
 def waiting():
@@ -185,11 +201,14 @@ def pending(_args):
 
 
 def live(args):
-    if not args.version.strip():
-        print("The App Store does not serve Fether yet: nothing is live, nothing to close")
-        return
-    mark_live(args.version)
-    live_v = vtuple(args.version)
+    # An empty version: the App Store does not serve Fether (yet). Nothing can close, but App Review can still have
+    # turned the first version down, so the rejection is handled either way.
+    serves = args.version.strip()
+    live_v = vtuple(serves) if serves else None
+    if serves:
+        mark_live(serves)
+    if args.review_version and not (live_v and live_v >= vtuple(args.review_version)):
+        mark_review(args.review_version, args.review_state)
     for it in awaiting_issues():
         n = it["number"]
         wanted, text = awaited(it)
@@ -197,7 +216,7 @@ def live(args):
             continue
         need = max(wanted)
         need_s = ".".join(map(str, need))
-        if live_v >= need:
+        if live_v and live_v >= need:
             gh("POST", f"/issues/{n}/comments", {"body":
                f"**Live on the App Store**: Fether {args.version} carries the fix and is what the "
                f"[App Store]({STORE}) serves now. Teams get it with their next update.\n\n[Workflow run]({RUN_URL})"})
@@ -207,7 +226,7 @@ def live(args):
             except RuntimeError:
                 pass
             print(f"#{n}: closed, {args.version} is live")
-        elif (args.review_state in ("REJECTED", "METADATA_REJECTED", "INVALID_BINARY")
+        elif (args.review_state in trust.REJECTED
               and args.review_version and vtuple(args.review_version) == need
               and need_s not in trust.markers(text, "release:rejected", r"[0-9.]+")):
             gh("POST", f"/issues/{n}/comments", {"body":
@@ -217,7 +236,7 @@ def live(args):
                f"[Workflow run]({RUN_URL})"})
             print(f"#{n}: {need_s} rejected, commented")
         else:
-            print(f"#{n}: waiting for {need_s}, App Store serves {args.version}")
+            print(f"#{n}: waiting for {need_s}, App Store serves {serves or 'nothing'}")
 
 
 def main(argv=None):
