@@ -68,7 +68,34 @@ def test_the_needs_graph():
 
 def test_a_status_comes_out_whatever_failed():
     assert WATCH["report"]["if"].startswith("always()")
-    assert WATCH["publish"]["if"].startswith("always() && needs.report.result == 'success'")
+    assert WATCH["publish"]["if"].startswith("always() && needs.report.outputs.final == 'yes'")
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_the_report_step_leaves_a_status_even_when_the_report_fails(tmp_path, broken):
+    import json, os, subprocess, sys
+    step = next(s for s in steps("protocol-watch", "report") if s.get("id") == "final")
+    (tmp_path / "pw-check").mkdir()
+    (tmp_path / "pw-check/status.json").write_text("{}")
+    (tmp_path / "pw-check/prev.json").write_text(json.dumps({"status": "green", "verified": {"ds": "v1"}, "history": [{"at": "x", "status": "green"}]}))
+    shim = tmp_path / "bin/python3"
+    shim.parent.mkdir()
+    shim.write_text(f"""#!/bin/bash
+if [ "$2" = report ]; then {"exit 1" if broken else 'echo real > "$RUNNER_TEMP/out/final.json"; exit 0'}; fi
+exec {sys.executable} "$@"
+""")
+    shim.chmod(0o755)
+    out = tmp_path / "github_output"
+    subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=ROOT, check=True, capture_output=True, env={
+        **os.environ, "PATH": f"{shim.parent}:{os.environ['PATH']}", "RUNNER_TEMP": str(tmp_path), "GITHUB_OUTPUT": str(out),
+        "NEW_SHA": "", "PR_SHA": "", "STATUS_URL": "https://invalid.invalid"})
+    assert out.read_text().split() == ["final=yes", f"failed={'yes' if broken else 'no'}"]
+    if broken:
+        final = json.loads((tmp_path / "out/final.json").read_text())
+        assert final["status"] == "unknown" and final["simulated"] == {"ds": "v1"}
+        assert [h["status"] for h in final["history"]] == ["green", "unknown"]
+    # The job is red all the same.
+    assert steps("protocol-watch", "report")[-1]["if"] == "steps.final.outputs.failed == 'yes'"
 
 
 def test_the_fixing_agent_cannot_write():
@@ -103,6 +130,9 @@ def test_grading_uses_the_trusted_copy_and_no_secrets(job):
 
 def test_open_pr_runs_nothing_from_the_patch():
     runs = [s.get("run", "") for s in steps("protocol-watch", "open-pr")]
+    # Which files the patch changes is judged here, not taken from the job that ran its code.
+    assert "patch_filter.py" in text("protocol-watch", "open-pr")
+    assert not re.search(r"needs\.validate\.outputs\.(app|checker)", text("protocol-watch", "open-pr"))
     assert "cp -R" in runs[1]  # before anything is downloaded or applied
     for r in runs[2:]:
         for script in re.findall(r"python3 (\S+)", r):

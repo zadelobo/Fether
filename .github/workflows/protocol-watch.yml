@@ -236,8 +236,6 @@ jobs:
     outputs:
       open: ${{ steps.result.outputs.open }}
       clear: ${{ steps.grade.outputs.clear }}
-      checker: ${{ steps.filter.outputs.checker }}
-      app: ${{ steps.filter.outputs.app }}
       tree: ${{ steps.filter.outputs.tree }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -341,7 +339,8 @@ jobs:
         run: |
           BRANCH="protocol-watch/fix-$(date -u +%Y%m%d)-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           git switch -q -c "$BRANCH"
-          python3 "$RUNNER_TEMP/pw-tools/patch_filter.py" --repo . --patch "$RUNNER_TEMP/pw-fix/fix.patch"
+          # Judged again here: the validate job ran the patch's code, so what it says about the patch is not proof.
+          python3 "$RUNNER_TEMP/pw-tools/patch_filter.py" --repo . --patch "$RUNNER_TEMP/pw-fix/fix.patch" | tee -a "$GITHUB_OUTPUT"
           [ "$(git write-tree)" = "$TREE" ] || { echo "::error::this is not the tree that was graded"; exit 1; }
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "Protocol watch: fix drafted by Claude Code, graded by main's checker"
@@ -356,8 +355,8 @@ jobs:
           GITHUB_TOKEN: ${{ steps.push.outputs.ci == 'auto' && steps.app.outputs.token || github.token }}
           BRANCH: ${{ steps.push.outputs.branch }}
           CI_START: ${{ steps.push.outputs.ci }}
-          APP: ${{ needs.validate.outputs.app }}
-          CHECKER: ${{ needs.validate.outputs.checker }}
+          APP: ${{ steps.push.outputs.app }}
+          CHECKER: ${{ steps.push.outputs.checker }}
           CLEAR: ${{ needs.validate.outputs.clear }}
         run: |
           python3 "$RUNNER_TEMP/pw-tools/github_report.py" open-pr --status "$RUNNER_TEMP/pw-check/status.json" \
@@ -416,6 +415,8 @@ jobs:
       contents: read
       issues: write
       pull-requests: write # to comment on the fix PR
+    outputs:
+      final: ${{ steps.final.outputs.final }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -441,6 +442,7 @@ jobs:
           name: pw-grade-pr
           path: ${{ runner.temp }}/pw-grade-pr
       - name: Issues and final status
+        id: final
         env:
           GITHUB_TOKEN: ${{ github.token }}
           ATTEMPT_DECISION: ${{ needs.decide.outputs.attempt }}
@@ -458,17 +460,26 @@ jobs:
           PREV="$RUNNER_TEMP/prev.json"
           [ -f "$RUNNER_TEMP/pw-check/status.json" ] || curl -fsS --retry 3 -o "$PREV" "$STATUS_URL" || true
           python3 tools/protocol-watch/github_report.py report --status "$RUNNER_TEMP/pw-check/status.json" --prev "$PREV" \
-            --pr-status "$GRADE" --pr-sha "$GRADED" --out "$RUNNER_TEMP/out/final.json"
+            --pr-status "$GRADE" --pr-sha "$GRADED" --out "$RUNNER_TEMP/out/final.json" && FAILED=no || FAILED=yes
+          if [ "$FAILED" = yes ]; then # GitHub did not answer, for example. The page says so, and this job still fails
+            echo "::error::the report failed: publishing \"unknown\" in its place"
+            [ -f "$RUNNER_TEMP/pw-check/prev.json" ] && PREV="$RUNNER_TEMP/pw-check/prev.json"
+            python3 tools/protocol-watch/github_report.py no-report --prev "$PREV" --out "$RUNNER_TEMP/out/final.json"
+          fi
+          { echo final=yes; echo "failed=$FAILED"; } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pw-final
           path: ${{ runner.temp }}/out/final.json
+      - name: The report failed
+        if: steps.final.outputs.failed == 'yes'
+        run: exit 1
 
   publish:
     needs: report
     # The site's Worker (zadelobo/fether-site, worker/) accepts the PUT only with an OIDC token from this workflow
     # on main, so runs of it on other branches cannot publish.
-    if: always() && needs.report.result == 'success' && github.ref == 'refs/heads/main'
+    if: always() && needs.report.outputs.final == 'yes' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

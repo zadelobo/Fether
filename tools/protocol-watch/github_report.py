@@ -421,7 +421,7 @@ def headline(color: str, status: dict, pr: dict | None, info: dict, store: dict)
     return status["headline"]
 
 
-def no_status(prev_path: str) -> dict:
+def no_status(prev_path: str, why: str = "The workflow's check job did not finish") -> dict:
     """Stands in for status.json when the check job died: a page that says so beats yesterday's color."""
     prev = {}
     if prev_path and os.path.exists(prev_path):
@@ -433,9 +433,15 @@ def no_status(prev_path: str) -> dict:
     out = {k: prev[k] for k in ("latest", "links", "robot_tested") if k in prev}
     out.update(status="unknown", headline="The check could not run", checked_at=now, report_md=prev.get("report_md", ""),
                simulated=prev.get("simulated") or prev.get("verified") or {}, new={}, conformance=None,
-               findings=[{"level": "error", "text": "The workflow's check job did not finish"}])
+               findings=[{"level": "error", "text": why}])
     out["history"] = [*(prev.get("history") or []), {"at": now, "status": "unknown", "errors": error_keys(out)}][-30:]
     return out
+
+
+def no_report(args) -> int:
+    """The report command itself failed. Nothing it would have said is known, so the page says only that."""
+    json.dump(no_status(args.prev, "The workflow could not finish its report"), open(args.out, "w"), indent=2)
+    return 0
 
 
 def report(args) -> int:
@@ -705,6 +711,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--pr-sha", default="")
     r.add_argument("--prev", default="", help="the last published status, used when --status is missing")
     r.add_argument("--out", required=True)
+    n = sub.add_parser("no-report")
+    n.add_argument("--prev", default="")
+    n.add_argument("--out", required=True)
     sub.add_parser("find-pr")
     t = sub.add_parser("test")
     t.add_argument("--status", required=True)
@@ -726,7 +735,7 @@ def main(argv: list[str] | None = None) -> int:
         o.add_argument(f"--{name}", choices=("yes", "no"), required=True)
     o.add_argument("--ci", choices=("auto", "manual"), required=True)
     args = ap.parse_args(argv)
-    return {"report": report, "find-pr": find_pr, "test": test, "should-attempt": should_attempt,
+    return {"report": report, "no-report": no_report, "find-pr": find_pr, "test": test, "should-attempt": should_attempt,
             "fix-prompt": fix_prompt, "grade": grade, "open-pr": open_pr}[args.cmd](args)
 
 
