@@ -166,7 +166,7 @@ struct NetworkLine: View {
     private var warning: WiFiMonitor.Warning? { model.wifiWarning }
 
     private var nameExplanation: WiFiMonitor.Warning? {
-        model.wifi.joining == nil ? WiFiMonitor.nameExplanation(for: model.wifi.reading) : nil
+        !model.wifi.busy ? WiFiMonitor.nameExplanation(for: model.wifi.reading) : nil
     }
 
     private func tap() {
@@ -186,7 +186,7 @@ struct NetworkLine: View {
     }
 
     private var tappable: Bool {
-        if model.wifi.joining != nil { return false }
+        if model.wifi.busy { return false }
         if warning != nil { return true }
         return nameExplanation != nil
     }
@@ -195,6 +195,7 @@ struct NetworkLine: View {
 
     private var text: String {
         if let ssid = model.wifi.joining { return "Joining \(ssid)\u{2026}" }
+        if model.wifi.finding { return "Finding Robot\u{2026}" }
         switch model.wifi.reading {
         case .notAsked: return "Show Wi-Fi Name"
         case .hidden: return "Wi-Fi Name Hidden"
@@ -217,6 +218,7 @@ struct NetworkLine: View {
 
     private var accessibilityText: String {
         if let ssid = model.wifi.joining { return "Joining Wi-Fi \(ssid)" }
+        if model.wifi.finding { return "Finding a robot's Wi-Fi" }
         switch model.wifi.reading {
         case .notAsked: return "Show Wi-Fi network name"
         case .hidden: return "Wi-Fi name hidden"

@@ -321,12 +321,16 @@ final class AppModel {
                             driven: wifi.drivenNetworks)
     }
 
+    private var wifiSearch: WiFiMonitor.Search { .init(host: host, program: program, team: teamNumber) }
+
     func applyWiFiFix(_ fix: WiFiMonitor.Fix) {
         switch fix {
         case let .join(networks):
-            wifi.join(networks)
+            wifi.join(networks, search: wifiSearch)
         case let .enterPassword(ssid):
-            wifi.join([ssid], askAgain: true)
+            wifi.join([ssid], askAgain: true, search: wifiSearch)
+        case let .find(search):
+            wifi.find(search)
         case .showName:
             wifi.tap()
         case .useSystemcore:
