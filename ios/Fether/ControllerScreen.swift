@@ -156,7 +156,7 @@ struct NetworkLine: View {
         .accessibilityHint(warning == nil && nameExplanation == nil ? "" : "Shows why")
         .onChange(of: model.wifi.joinFailure) { _, failure in
             guard let failure else { return }
-            model.wifiExplaining = WiFiMonitor.Warning(title: "Couldn't Join", message: failure)
+            model.wifiExplaining = failure
             model.wifi.joinFailure = nil
         }
         .onAppear(perform: model.wifi.start)

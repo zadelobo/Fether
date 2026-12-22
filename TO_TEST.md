@@ -59,6 +59,7 @@ Needs a Systemcore on a 2027.1 image (`limelightosr-2027.1.0-beta-release-271`),
 - [ ] **Backgrounding while enabled.** Enable, then leave the app (home, call, Control Center). Expect one disabled packet, then silence, and the robot disabled. Measure how fast the motors stop.
 - [ ] **A controller plugged in mid-drive.** The neutral latch should hold output at zero until the sticks are neutral once.
 - [ ] **Haptics** on enable, disable and button presses.
+- [ ] **Rejoining the robot's Wi-Fi with a password** (branch `about-protocol-versions`, PR #25). Drive once on the robot's network, switch the phone to another, tap the amber Wi-Fi line and the join button. Expect the password sheet the first time only. Also try a wrong password (expect "Couldn't Join" with **Enter Password Again**), Cancel, and an open network with the password left blank.
 - [ ] **Driving on the floor,** not just wheels up.
 - [ ] **An official (non-Pi) Systemcore.** Everything so far is the community Pi 5 image.
 - [ ] **A real battery reading checked against a meter.** The battery tag `0x35` (millivolts, first 16 bits) is inferred; this Pi image has no battery sense in WPILib (it read 7.9-10.6 V and 8.8 V on 2026-12-21).

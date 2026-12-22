@@ -346,12 +346,26 @@ struct InfoSheet: View {
     var action: String?
     /// The header button that closes without acting.
     var dismissLabel = "Done"
+    /// Adds a Wi-Fi password field above the action.
+    var password: Binding<String>?
     var perform: () -> Void = {}
 
     private static let inset: CGFloat = 28
     /// The header's and the text's heights, once measured; the sheet is exactly as tall as both.
     @State private var headerHeight: CGFloat = 70
     @State private var textHeight: CGFloat = 200
+    @FocusState private var passwordFocused: Bool
+
+    /// iOS refuses Wi-Fi passwords under 8 characters; blank means an open network.
+    private var passwordTooShort: Bool {
+        guard let count = password?.wrappedValue.count else { return false }
+        return (1..<8).contains(count)
+    }
+
+    private func act() {
+        dismiss()
+        perform()
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -377,14 +391,30 @@ struct InfoSheet: View {
                         .font(.fetherBody)
                         .foregroundStyle(Theme.porcelain)
                         .fixedSize(horizontal: false, vertical: true)
+                    if let password {
+                        SecureField("", text: password,
+                                    prompt: Text("Password").foregroundStyle(Theme.porcelainDim))
+                            .focused($passwordFocused)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.join)
+                            .onSubmit { if !passwordTooShort { act() } }
+                            .font(.fetherData)
+                            .foregroundStyle(Theme.porcelain)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 52)
+                            .background(Theme.enamelRaised, in: RoundedRectangle(cornerRadius: Theme.radius))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.radius)
+                                .stroke(passwordFocused ? Theme.outline : Theme.hairline, lineWidth: 1))
+                            .accessibilityLabel("Wi-Fi password")
+                            .onAppear { passwordFocused = true }
+                    }
                     if let action {
-                        Button {
-                            dismiss()
-                            perform()
-                        } label: {
+                        Button(action: act) {
                             Text(action).frame(maxWidth: .infinity)
                         }
                         .buttonStyle(InkButtonStyle(height: 50))
+                        .disabled(passwordTooShort)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

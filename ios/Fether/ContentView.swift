@@ -7,6 +7,11 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lostPad: String?
     @State private var lastPadName: String?
+    /// The Wi-Fi fix picked in the warning sheet. It runs once the sheet is gone, since it can open another.
+    @State private var pickedFix: WiFiMonitor.Fix?
+    @State private var wifiPassword = ""
+    /// The driver pressed Join, rather than closing the password sheet.
+    @State private var passwordEntered = false
 
     private static let controllerMaxType = DynamicTypeSize.xxxLarge
     private static let panelMaxType = DynamicTypeSize.accessibility3
@@ -20,6 +25,7 @@ struct ContentView: View {
 
     var body: some View {
         @Bindable var model = model
+        @Bindable var wifi = model.wifi
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height || DebugPreview.forceLandscape
             ZStack {
@@ -71,10 +77,26 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $model.showTroubleshooting) { TroubleshootingSheet() }
-        .sheet(item: $model.wifiExplaining) { shown in
+        .sheet(item: $model.wifiExplaining) {
+            if let pickedFix { model.applyWiFiFix(pickedFix) }
+            pickedFix = nil
+        } content: { shown in
             InfoSheet(title: shown.title, message: shown.message, action: shown.fix?.label) {
-                if let fix = shown.fix { model.applyWiFiFix(fix) }
+                pickedFix = shown.fix
             }
+        }
+        .sheet(item: $wifi.passwordRequest) {
+            wifi.answerPassword(passwordEntered ? wifiPassword : nil)
+            passwordEntered = false
+            wifiPassword = ""
+        } content: { request in
+            InfoSheet(title: "Wi-Fi Password",
+                      message: "Enter the password for \u{201C}\(request.ssid)\u{201D}. "
+                          + "Fether saves it on this phone and won't ask again. "
+                          + "If the network has no password, leave it blank.",
+                      action: "Join",
+                      dismissLabel: "Cancel",
+                      password: $wifiPassword) { passwordEntered = true }
         }
         // Not an alert: iOS aligns an alert's title to the leading edge.
         .fullScreenCover(item: $model.wifiNameExplaining) { shown in
