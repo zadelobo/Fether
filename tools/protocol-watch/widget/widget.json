@@ -29,6 +29,11 @@
     "findings": 5,
     "history": 30
    }
+  },
+  {
+   "kind": "clock",
+   "origin": "inferred",
+   "every": 2160
   }
  ]
 }
