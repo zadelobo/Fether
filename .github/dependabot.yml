@@ -1,0 +1,11 @@
+# Keeps the pinned actions current: each weekly PR changes a commit SHA and its version comment.
+# These PRs touch .github/, so a person reviews them like any change to the pipeline.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

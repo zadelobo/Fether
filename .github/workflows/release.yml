@@ -47,13 +47,16 @@ jobs:
       app: ${{ steps.gate.outputs.app }}
       issues: ${{ steps.gate.outputs.issues }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Was this a protocol-watch fix merge?
         id: gate
         run: python3 tools/release/issues.py gate --sha "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
       - name: No app change, nothing to ship
         if: steps.gate.outputs.pr != '' && steps.gate.outputs.app != 'yes'
-        run: python3 tools/release/issues.py resolve --pr "${{ steps.gate.outputs.pr }}" --issues "${{ steps.gate.outputs.issues }}"
+        env:
+          PR: ${{ steps.gate.outputs.pr }}
+          ISSUES: ${{ steps.gate.outputs.issues }}
+        run: python3 tools/release/issues.py resolve --pr "$PR" --issues "$ISSUES"
 
   release:
     needs: gate
@@ -75,7 +78,7 @@ jobs:
       PR: ${{ needs.gate.outputs.pr }}
       ISSUES: ${{ needs.gate.outputs.issues }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -165,7 +168,7 @@ jobs:
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Anything waiting on the App Store?
         # Nothing has shipped since the last check: stop here, quietly.
         id: wait
