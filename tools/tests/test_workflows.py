@@ -189,6 +189,8 @@ def test_ci():
     assert "pytest" in t["tools"] and "lint.sh" in t["lint"] and "swift test" in t["swift-test"]
     assert "CODE_SIGNING_ALLOWED=NO" in t["app-build"] and "generic/platform=iOS" in t["app-build"]
     assert FLOWS["ci"]["jobs"]["app-build"]["runs-on"] == "macos-15"
+    for job in ("tools", "app-build"):  # the release's own two machines
+        assert "--require-hashes -r tools/release/requirements.txt" in t[job]
 
 
 def test_the_schedule_keeps_its_lead_over_the_widget_all_year():
