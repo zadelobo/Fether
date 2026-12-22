@@ -16,7 +16,9 @@ Setup: the same Pi 5, now on `limelightosr-2027.1.0-beta-release` (271) with the
 - **Version info (`0x1c`):** arrives on connect. The `ds-version-handling` session reported "Robot Controller limelightosr-2027.1.0-beta-release" and "WPILib 2027.1.0b1 (Python)".
 - **`0x1c` device number:** big endian is confirmed by nonzero values (`00 00 00 0a` with "CANcoder"). The values seen (2-8, 10-13) run one above the matching CAN IDs, so it is not simply the CAN ID.
 - **Tags not in the README:** `0x1d` = `07eb 0001` (looks like 2027 and 1, so perhaps the protocol or image version), `0x1e` (usage reporting, e.g. "Framework" / "TimedRobot"), `0x16` (8-byte alert ids, seen when robot code restarted; perhaps alert removed). Meanings inferred.
-- **Not tested:** the iPhone app, enabling from the official Driver Station, autonomous, driving on the floor.
+- **Official Driver Station 2027.1.0-beta, enabled (wheels up, no controller, run by Claude):** Teleop 3.5 s, Autonomous 4.3 s and Utility 19 s each enabled and disabled cleanly. Autonomous drove about 1.0 m/s; the Utility spin test passed all 8 motors. In the control packets, byte 3 was `0x06` / `0x05` / `0x07` when enabled in Teleop / Autonomous / Utility (`0x04` = enabled, low bits = mode), byte 4 stayed `0x40`, and byte 15 repeated the mode (2 / 1 / 3), except for a brief 0 right after the Driver Station started. After Autonomous was disabled, the Driver Station went back to Teleop by itself.
+- **Battery:** the official Driver Station showed 0.00 V throughout, while tag `0x35` carried about 12.1 V and the motor controllers measured about 12.65 V. So `0x35` tracks the battery roughly on this Pi, but the official Driver Station does not display it. Not explained.
+- **Not tested:** the iPhone app, a controller on the official Driver Station, autonomous from Fether, driving on the floor.
 
 **Do not use the web OTA with a stock `.llupdate` on this Pi**, as the flashing item below suggests: it replaces a whole system slot and would drop the Pi 5 and CAN patches. Build the image with `systemcore-rpi5-port` and write the card instead.
 
