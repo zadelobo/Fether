@@ -30,6 +30,7 @@ jobs:
           python-version: "3.13"
       - run: pip install -q -r tools/tests/requirements.txt
       - run: pytest -q tools/tests
+      - run: node --test tools/tests/widget.test.mjs
 
   lint:
     name: Workflow lint

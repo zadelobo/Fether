@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
 """GitHub side of the protocol watch, run by .github/workflows/protocol-watch.yml.
 
-Colors (see FIXING.md):
-  green   Fether works with the current versions: the check needs no fix, and the App Store build has every fix
-  blue    the check needs no fix, but a merged fix is not in the App Store build yet (waiting for App Review
-          or release, see .github/workflows/release.yml)
-  yellow  a fix is needed and a fix PR clears it, confirmed by the check on the PR's branch; no robot test needed
-  orange  a fix is needed and a fix PR clears it in the check, but it needs a test on a physical robot
-          (labelled needs-robot-test, or it changes anything under ios/)
-  red     a fix is needed and no fix PR clears it, for any reason; an issue is opened or updated
+Colors (see FIXING.md), the first that applies:
+  red        a fix is needed and no fix PR clears it, for any reason; an issue is opened or updated
+  orange     a fix is needed and a fix PR clears it in the check, but it needs a test on a physical robot
+             (labelled needs-robot-test, or it changes anything under ios/)
+  yellow     a fix is needed and a fix PR clears it, confirmed by the check on the PR's branch; no robot test needed
+  unknown    the check itself could not run, and found nothing else: it says nothing about Fether
+  attention  the check needs no fix, but App Review rejected the merged fix, or its release failed
+  blue       the check needs no fix, but a merged fix is not in the App Store build yet (waiting for App Review
+             or release, see .github/workflows/release.yml)
+  green      Fether works with the current versions in simulation, and the App Store build has every fix
 
-Reads the check's status.json (green, or red when a fix is needed) and, with the workflow's GITHUB_TOKEN, looks at
+Reads the check's status.json (green, red when a fix is needed, or unknown) and, with the workflow's GITHUB_TOKEN, looks at
 the open fix PR (branch protocol-watch/...) and pr-status.json, the check run on that PR's branch.
 Writes final.json: status.json plus "github": {"issue", "pr", ...}, the final color, and "app_store": where the
 fix stands on the App Store, from public traces only (the App Store lookup, the GitHub releases and the
 awaiting-release issues that .github/workflows/release.yml keeps). The App Store Connect key stays with that workflow.
 
-    github_report.py report --status status.json [--pr-status pr-status.json --pr-sha SHA] --out final.json
+    github_report.py report --status status.json [--pr-status pr-status.json --pr-sha SHA] [--prev prev.json] --out final.json
         --pr-sha is the commit pr-status.json graded: a PR that has moved on since counts as not graded
     github_report.py find-pr            prints pr= and pr_sha= of the open fix PR for $GITHUB_OUTPUT, or nothing
     github_report.py should-attempt --status status.json
@@ -34,7 +36,6 @@ awaiting-release issues that .github/workflows/release.yml keeps). The App Store
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -49,6 +50,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import patch_filter  # noqa: E402
 import trust  # noqa: E402
+from findings import ACTION, error_keys, finding_key, h12, problems  # noqa: E402
 from trust import defang  # noqa: E402
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "zadelobo/Fether")
@@ -96,21 +98,16 @@ def ensure_label(name: str = LABEL, color: str = "fbca04", desc: str = "Daily pr
         gh("POST", "/labels", {"name": name, "color": color, "description": desc})
 
 
-ACTION = ("break", "change", "error")  # finding levels that need a fix
+def repeated_errors(status: dict) -> set[str]:
+    """Error findings that the previous run had too. A first one is usually an outage, so it starts nothing yet."""
+    history = status.get("history") or []
+    return set(error_keys(status)) & set(history[-2].get("errors") or [] if len(history) > 1 else [])
 
 
-def problems(status: dict) -> list[dict]:
-    return [f for f in status.get("findings", []) if f["level"] in ACTION]
-
-
-def h12(value) -> str:
-    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:12]
-
-
-def finding_key(f: dict) -> str:
-    """One problem = one finding, whatever release it is seen in. Measured times (such as a watchdog cut-off in ms)
-    vary a little from run to run, so they are left out of the key."""
-    return h12(re.sub(r"\d+ ms", "N ms", f["text"]))
+def actionable(status: dict) -> list[dict]:
+    """The findings that get a fix attempt and an issue: every break and change, and an error seen twice in a row."""
+    again = repeated_errors(status)
+    return [f for f in problems(status) if f["level"] != "error" or finding_key(f) in again]
 
 
 def versions_key(status: dict) -> str:
@@ -205,8 +202,12 @@ def should_attempt(args) -> int:
     status = json.load(open(args.status))
     vk, pr, issues = versions_key(status), open_fix_pr(), watch_issues("open")
     attempt, reasons, mapping = False, [], {}
+    wait = {finding_key(f) for f in problems(status)} - {finding_key(f) for f in actionable(status)}
     for f in problems(status):
         fk = finding_key(f)
+        if fk in wait:
+            reasons.append(f"the check could not run, for the first time: waiting for the next run: {f['text']}")
+            continue
         if pr_covers(pr, fk):
             reasons.append(f"fix PR #{pr['number']} covers: {f['text']}")
             continue
@@ -304,6 +305,17 @@ def vtuple(v: str) -> tuple:
     return tuple(parts + [0] * (3 - len(parts)))
 
 
+def shipping_fix() -> dict | None:
+    """The newest merged fix PR that changes the app, and how far release.yml recorded its release."""
+    merged = [p for p in gh_list("/pulls?state=closed&sort=updated&direction=desc") if p.get("merged_at") and trust.is_fix_pr(p)]
+    for p in sorted(merged, key=lambda p: p["merged_at"], reverse=True):
+        if trust.changes_app(trust.changed_paths(gh, p["number"])):
+            state = trust.release_state(gh, p["merge_commit_sha"]) or {
+                "state": "failure", "version": None, "step": None, "detail": "the release workflow recorded nothing for this merge"}
+            return {**state, "pr": p["number"], "merged_at": p["merged_at"], "issues": trust.referenced_issues(p)}
+    return None
+
+
 def store_lookup() -> dict | None:
     """What Apple's public lookup serves in the US storefront, or None when the app is not on sale there."""
     req = urllib.request.Request(f"https://itunes.apple.com/lookup?id={APP_ID}&country=us&t={int(time.time())}",
@@ -315,7 +327,7 @@ def store_lookup() -> dict | None:
 def app_store() -> dict:
     """Where Fether stands on the App Store, from what anyone can read: the version the public lookup serves, the
     newest GitHub release (release.yml marks it submitted, then live), and the issues waiting on a release."""
-    out = {"url": STORE_URL, "live": None, "release": None, "awaiting": [], "pending": False}
+    out = {"url": STORE_URL, "live": None, "release": None, "awaiting": [], "pending": False, "problem": None, "shipping": None}
     try:
         res = store_lookup()
         # Empty when the app is not on sale in the US storefront: nothing is live.
@@ -325,11 +337,14 @@ def app_store() -> dict:
         out["lookup_ok"] = False
         out["note"] = f"App Store lookup failed: {e}"[:200]
     live_v = vtuple(out["live"]["version"]) if out["live"] else None
+    is_live = lambda v: bool(v) and live_v is not None and live_v >= vtuple(v)
     rel = next((r for r in gh_list("/releases") if not r["draft"] and trust.allowed(r.get("author"))
                 and re.fullmatch(r"v\d+\.\d+(\.\d+)?", r["tag_name"])), None)
+    review = None  # what App Review last said about the newest release, which release.yml's live job writes there
     if rel:
         body, version = rel.get("body") or "", rel["tag_name"][1:]
-        if live_v is not None and live_v >= vtuple(version):
+        review = (trust.markers(body, "release:review", r"\w+") or [None])[-1]
+        if is_live(version):
             state = "live"  # the lookup serves this version or a newer one
         elif "<!-- release:store -->" in body:
             state = "live" if "is live on the" in body else "submitted"
@@ -337,30 +352,96 @@ def app_store() -> dict:
             state = "github"  # a release with no App Store build (v1.0.0 was built from source)
         out["release"] = {"version": version, "tag": rel["tag_name"], "url": rel["html_url"],
                           "published_at": rel.get("published_at"), "state": state}
+    said_rejected = []
     for it in gh_list(f"/issues?state=open&labels={AWAITING}"):
         if "pull_request" in it:
             continue
         want = trust.markers(thread_text(it), "release:awaiting", r"[0-9.]+")
+        said_rejected += trust.markers(thread_text(it), "release:rejected", r"[0-9.]+")
         out["awaiting"].append({"number": it["number"], "url": it["html_url"], "title": it["title"],
                                 "version": max(want, key=vtuple) if want else None})
+    newest = out["release"]
+    # App Review's own word on the newest release, or, for a release without one, the comment on its issues.
+    if review in trust.REJECTED and newest["state"] == "submitted":
+        out["problem"] = {"kind": "rejected", "version": newest["version"], "detail": review}
+    elif not review and said_rejected:
+        v = max(said_rejected, key=vtuple)
+        if not is_live(v) and (not newest or newest["state"] == "github" or vtuple(newest["version"]) <= vtuple(v)):
+            out["problem"] = {"kind": "rejected", "version": v, "detail": "App Review did not approve it"}
+    ship = shipping_fix()
+    if ship:
+        v, after = ship.get("version"), newest and (newest["published_at"] or "") > ship["merged_at"]
+        # A newer release carries the fix: everything on main is in it.
+        done = is_live(v) or bool(after and (not v or vtuple(newest["version"]) > vtuple(v)))
+        if ship["state"] == "success" or done:
+            ship = None
+        elif ship["state"] == "failure" and not out["problem"]:
+            out["problem"] = {"kind": "release_failed", "version": v,
+                              "detail": ship["detail"] or f"it stopped after the step: {ship['step'] or 'none'}"}
+    out["shipping"] = {k: ship[k] for k in ("pr", "version", "step", "issues")} if ship else None
     # A merged fix is on main but not yet in the app teams download.
-    out["pending"] = bool(out["awaiting"]) or bool(out["release"] and out["release"]["state"] == "submitted")
+    out["pending"] = bool(out["awaiting"] or ship or (newest and newest["state"] == "submitted"))
+    return out
+
+
+def decide_color(change: bool, error: bool, pr: str, problem: bool, pending: bool) -> str:
+    """The final color. pr is what the open fix PR amounts to: "ready" or "robot" when the check on its branch finds
+    nothing left, "" when there is none, it is not graded, it leaves a finding, or it changes the checker."""
+    if change:
+        return {"robot": "orange", "ready": "yellow"}.get(pr, "red")
+    if error:
+        return "unknown"
+    return "attention" if problem else "blue" if pending else "green"
+
+
+def headline(color: str, status: dict, pr: dict | None, info: dict, store: dict) -> str:
+    n = pr and pr["number"]
+    if color == "red":
+        if info.get("needs_checker_review"):
+            return f"Fix PR #{n} changes the checker: a person must review it"
+        return f"Fix PR #{n} does not fix it yet" if pr else "Fether needs a fix, no fix PR yet"
+    if color in ("orange", "yellow"):
+        return f"Fix PR #{n} needs a robot test" if color == "orange" else f"Fix PR #{n} is ready to merge"
+    if color == "unknown":
+        return "The check could not run"
+    if color == "attention":
+        p = store["problem"]
+        name = f"Fether {p['version']}" if p["version"] else "the merged fix"
+        return f"App Review rejected {name}" if p["kind"] == "rejected" else f"The release of {name} failed"
+    if color == "blue":
+        v = (next((a["version"] for a in store.get("awaiting", []) if a.get("version")), None)
+             or (store.get("shipping") or {}).get("version") or (store.get("release") or {}).get("version"))
+        return f"The fix in Fether {v} is waiting for the App Store" if v else "A fix is waiting for the App Store"
+    return status["headline"]
+
+
+def no_status(prev_path: str) -> dict:
+    """Stands in for status.json when the check job died: a page that says so beats yesterday's color."""
+    prev = {}
+    if prev_path and os.path.exists(prev_path):
+        try:
+            prev = json.load(open(prev_path))
+        except ValueError:
+            pass
+    now = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime())
+    out = {k: prev[k] for k in ("latest", "links", "robot_tested") if k in prev}
+    out.update(status="unknown", headline="The check could not run", checked_at=now, report_md=prev.get("report_md", ""),
+               simulated=prev.get("simulated") or prev.get("verified") or {}, new={}, conformance=None,
+               findings=[{"level": "error", "text": "The workflow's check job did not finish"}])
+    out["history"] = [*(prev.get("history") or []), {"at": now, "status": "unknown", "errors": error_keys(out)}][-30:]
     return out
 
 
 def report(args) -> int:
-    status = json.load(open(args.status))
+    status = json.load(open(args.status)) if os.path.exists(args.status) else no_status(args.prev)
     pr_status = json.load(open(args.pr_status)) if args.pr_status and os.path.exists(args.pr_status) else None
     result = {"issue": None, "issues": [], "closed": [], "pr": None, "notes": []}
     final = dict(status)
-    needs_fix = status["status"] != "green"
     found = problems(status)
+    act = actionable(status)
+    needs_fix = any(f["level"] != "error" for f in found)  # an error alone says nothing about Fether
     left: list[dict] = []
-
-    def set_color(color: str, headline: str) -> None:
-        final["status"], final["headline"] = color, headline
-        if final.get("history"):
-            final["history"][-1]["status"] = color
+    clears = ""  # what the open fix PR amounts to, for decide_color
 
     pr = open_fix_pr()
     if pr and args.pr_sha and pr["head"]["sha"] != args.pr_sha:
@@ -380,20 +461,23 @@ def report(args) -> int:
         checker = trust.changes_checker(files)
         result["pr"]["needs_robot_test"], result["pr"]["needs_checker_review"] = robot, checker
         # Tie the PR to the findings it was opened for, so later runs open no second PR or issue for them.
-        if found and not markers(pr, "finding"):
+        if act and not markers(pr, "finding"):
             gh("POST", f"/issues/{pr['number']}/comments",
                {"body": "The daily protocol watch tracks this PR as the fix for these findings. While it is open, the "
-                        "watch opens no other PR or issue for them.\n\n" + "\n".join(f"- {defang(f['text'])}" for f in found) +
+                        "watch opens no other PR or issue for them.\n\n" + "\n".join(f"- {defang(f['text'])}" for f in act) +
                         "\n\n" + status.get("report_md", "") + "\n\n" +
-                        "\n".join(f"<!-- protocol-watch:finding={finding_key(f)} -->" for f in found)})
-        if needs_fix and checker:
-            set_color("red", f"Fix PR #{pr['number']} changes the checker: a person must review it")
-        elif needs_fix and pr_status and not left:
-            set_color("orange" if robot else "yellow",
-                      f"Fix PR #{pr['number']} needs a robot test" if robot else f"Fix PR #{pr['number']} is ready to merge")
-    if needs_fix and final["status"] not in ("yellow", "orange") and not (result["pr"] or {}).get("needs_checker_review"):
-        set_color("red", f"Fix PR #{pr['number']} does not fix it yet" if pr else "Fether needs a fix, no fix PR yet")
-
+                        "\n".join(f"<!-- protocol-watch:finding={finding_key(f)} -->" for f in act)})
+        if pr_status and not left and not checker:
+            clears = "robot" if robot else "ready"
+    try:
+        store = app_store()
+    except Exception as e:  # never let the App Store side stop the status from publishing
+        store = {"url": STORE_URL, "error": str(e)[:200]}
+    final["app_store"] = store
+    final["status"] = decide_color(needs_fix, bool(found), clears, bool(store.get("problem")), bool(store.get("pending")))
+    final["headline"] = headline(final["status"], status, pr, result["pr"] or {}, store)
+    if final.get("history"):
+        final["history"][-1]["status"] = final["status"]
     final["github"] = result
     why = why_text(final, pr, left, pr_status)
     prs = result.get("pr") or {}
@@ -403,14 +487,14 @@ def report(args) -> int:
         pr_state.append("checker")
     vk = versions_key(status)
     open_issues, closed_issues = watch_issues("open"), None
-    if found:
+    if act:
         ensure_label()
         vlabels, milestone = version_labels(status), season_milestone(status)
-    for f in found:
+    for f in act:
         fk = finding_key(f)
         fp = h12([fk, vk, pr_state])
         iss = issue_for(fk, open_issues)
-        if not iss and final["status"] == "red" and not pr_covers(pr, fk):
+        if not iss and final["status"] in ("red", "unknown") and not pr_covers(pr, fk):
             # A new finding, or a fixed one that came back: one new issue for it.
             closed_issues = closed_issues if closed_issues is not None else watch_issues("closed")
             prev = issue_for(fk, closed_issues)
@@ -436,9 +520,11 @@ def report(args) -> int:
     # Close the issues of findings no longer seen, but only after a check that ran fully.
     if not any(f["level"] == "error" for f in status.get("findings", [])):
         current = {finding_key(f) for f in found}
+        # Until the release has labelled them awaiting-release, the issues a merged fix refers to stay open too.
+        in_release = set((store.get("shipping") or {}).get("issues") or [])
         for it in open_issues:
             # A merged fix's issue stays open until the fix is live on the App Store (.github/workflows/release.yml).
-            if "awaiting-release" in {l["name"] for l in it.get("labels", [])}:
+            if AWAITING in {l["name"] for l in it.get("labels", [])} or it["number"] in in_release:
                 continue
             marks = markers(it, "finding")
             if marks and not (marks & current):
@@ -449,16 +535,6 @@ def report(args) -> int:
                 result["closed"].append(it["number"])
                 summary(f"Closed issue #{it['number']}: no longer seen")
     result["issue"] = result["issues"][0] if result["issues"] else None
-    try:
-        final["app_store"] = app_store()
-    except Exception as e:  # never let the App Store side stop the status from publishing
-        final["app_store"] = {"url": STORE_URL, "error": str(e)[:200]}
-    # Main works, but teams download the App Store build: while it lacks a merged fix, say so. Any color a
-    # finding sets (yellow, orange, red) comes first.
-    store = final["app_store"]
-    if final["status"] == "green" and store.get("pending"):
-        v = next((a["version"] for a in store.get("awaiting", []) if a.get("version")), None) or (store.get("release") or {}).get("version")
-        set_color("blue", f"The fix in Fether {v} is waiting for the App Store" if v else "A fix is waiting for the App Store")
     json.dump(final, open(args.out, "w"), indent=2)
     summary(f"Status: **{final['status']}**, {final['headline']}")
     return 0
@@ -620,6 +696,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--status", required=True)
     r.add_argument("--pr-status")
     r.add_argument("--pr-sha", default="")
+    r.add_argument("--prev", default="", help="the last published status, used when --status is missing")
     r.add_argument("--out", required=True)
     sub.add_parser("find-pr")
     t = sub.add_parser("test")

@@ -1,8 +1,10 @@
 // Fether protocol watch: a daily check of new Driver Station, Systemcore and mrclib releases against Fether's
-// protocol writes data.json. Green: up to date, works with the current versions. Blue: a merged fix is waiting for
-// the App Store (review or release). Yellow: a minor change, fixed in
-// a PR the check confirms. Orange: a major change, fixed in a PR that needs a physical robot test. Red: a change
-// for which no fix or PR could be made.
+// protocol writes data.json. Green: works with the current versions in simulation. Blue: a merged fix is waiting for
+// the App Store (review or release). Attention: App Review rejected the merged fix, or its release failed. Yellow: a
+// minor change, fixed in a PR the check confirms. Orange: a major change, fixed in a PR that needs a physical robot
+// test. Red: a change with no fix. Unknown: the check could not run, which says nothing about Fether.
+// data.json also has 2 sets of versions: *Simulated, the last a green check passed with, and *RobotTested, confirmed
+// on a robot. *Verified is the old name of *Simulated.
 const FULL = { maxWidth: "infinity", maxHeight: "infinity" };
 const system = ({ ground = { light: "#FFFFFF", dark: "#1F1F1F" }, well = { light: "#F4F4F4", dark: "#2C2C2C" }, ink = { light: "#1A1A1A", dark: "#EFEFEF" }, gray = { light: "#1A1A1AB3", dark: "#EFEFEFB3" }, accent = ink, muted = { light: "#1A1A1A9E", dark: "#EFEFEF8C" } } = {}) => {
   const t = (s, font, weight, o = {}) => Text(String(s), { font, weight, color: ink, lineLimit: 1, ...o });
@@ -15,6 +17,8 @@ const STATES = {
   yellow: { word: "Fix ready", lamp: "#FFCC00", ink: P("#7A5C00", "#FFD60A"), icon: "wrench" },
   orange: { word: "Robot test", lamp: "#FF9500", ink: P("#A34A00", "#FF9F0A"), icon: "robot" },
   red: { word: "No fix yet", lamp: "#FF3B30", ink: P("#C4231A", "#FF453A"), icon: "x" },
+  attention: { word: "Needs a look", lamp: "#2FB8AE", ink: P("#0B6B66", "#40C8BE"), icon: "warning" },
+  unknown: { word: "Check failed", lamp: "#C7C7CC", ink: P("#4A4A4F", "#D1D1D6"), icon: "question" },
   none: { word: "Waiting", lamp: "#8E8E93", ink: P("#5A5A5F", "#AEAEB2"), icon: "clock" },
 };
 const PULLS = "https://github.com/zadelobo/Fether/pulls";
@@ -24,16 +28,18 @@ const text = v => (typeof v === "string" ? v.trim() : "");
 const ST = s => STATES[s.status] || STATES.none;
 // Finding levels: red, a break or the check could not run; orange, a change Fether should follow; fix, the fix PR.
 const LEVELS = ["red", "orange", "fix"];
-const LETTERS = { g: "green", b: "blue", y: "yellow", o: "orange", r: "red" };
+const LETTERS = { g: "green", b: "blue", y: "yellow", o: "orange", r: "red", a: "attention", u: "unknown" };
 
 // The lamp: 1 disc in the status color, its icon says the state on a tinted Home Screen too.
 const lamp = (s, d, z = 20) => ZStack({ width: d, height: d }, Circle({ fill: ST(s).lamp, accentable: true }),
   Icon(ST(s).icon, { font: z, weight: "bold", color: "#1A1A1A", label: ST(s).word }));
 const dotOf = lv => (lv === "red" ? STATES.red.lamp : lv === "orange" ? STATES.orange.lamp : lv === "fix" ? STATES.yellow.lamp : { light: "#1A1A1A40", dark: "#EFEFEF40" });
 const verdict = (s, z) => t(ST(s).word, z, "bold", { color: ST(s).ink, minScale: 0.8 });
-const ver = (name, now, was, z, lw) => HStack({ spacing: 6, ...LEFT },
+// new: no check has passed with it yet. sim: a check has, no robot has.
+const tagOf = (now, sim, robot) => (!now || !sim ? "" : now !== sim ? "new" : robot && now !== robot ? "sim" : "");
+const ver = (name, now, sim, robot, z, lw) => HStack({ spacing: 6, ...LEFT },
   second(name, z, { width: lw, ...LEFT }), t(now || "-", z, "semibold", { minScale: 0.8, fixedSize: false }),
-  t("new", z, "semibold", { color: STATES.orange.ink, fixedSize: true, hidden: !now || !was || now === was }), Spacer({ minLength: 0 }));
+  t(tagOf(now, sim, robot) || "new", z, "semibold", { color: tagOf(now, sim, robot) === "sim" ? muted : STATES.orange.ink, fixedSize: true, hidden: !tagOf(now, sim, robot) }), Spacer({ minLength: 0 }));
 // A fix row opens the repo's pull requests.
 const opens = (f, node) => (f.level === "fix" ? Link(PULLS, node) : node);
 const finding = (f, h) => opens(f, HStack({ spacing: 10, height: h, ...LEFT },
@@ -42,14 +48,14 @@ const histDots = (h, w) => Dots({ data: Array.from({ length: 30 }, (_, i) => { c
 
 widget = {
   layout: 2,
-  initialState: { at: 0, status: "", headline: "", ds: "", dsV: "", sc: "", scV: "", lib: "", libV: "", findings: [], history: "" }, refreshMinutes: 60,
+  initialState: { at: 0, status: "", headline: "", ds: "", dsV: "", dsR: "", sc: "", scV: "", scR: "", lib: "", libV: "", libR: "", findings: [], history: "" }, refreshMinutes: 60,
   async load(ctx) {
     const d = storage.get("data", null), at = d && typeof d.at === "string" ? Date.parse(d.at) : NaN, s = ctx.state;
     s.at = isNaN(at) ? 0 : at;
     s.status = d && STATES[d.status] && d.status !== "none" ? d.status : "";
     s.headline = d ? text(d.headline) : "";
-    s.ds = d ? text(d.ds) : ""; s.dsV = d ? text(d.dsVerified) : ""; s.sc = d ? text(d.systemcore) : ""; s.scV = d ? text(d.systemcoreVerified) : "";
-    s.lib = d ? text(d.mrclib) : ""; s.libV = d ? text(d.mrclibVerified) : "";
+    const set = k => (d ? [text(d[k]), text(d[k + "Simulated"]) || text(d[k + "Verified"]), text(d[k + "RobotTested"])] : ["", "", ""]);
+    [s.ds, s.dsV, s.dsR] = set("ds"); [s.sc, s.scV, s.scR] = set("systemcore"); [s.lib, s.libV, s.libR] = set("mrclib");
     s.findings = (d && Array.isArray(d.findings) ? d.findings : []).filter(f => f && text(f.text)).slice(0, 5).map(f => ({ level: LEVELS.includes(f.level) ? f.level : "info", text: text(f.text) }));
     s.history = (d && Array.isArray(d.history) ? d.history : []).map(x => { const c = typeof x === "string" ? x.charAt(0) : ""; return LETTERS[c] ? c : ""; }).join("").slice(-30);
   },
@@ -66,7 +72,7 @@ widget = {
         old ? Text({ date: s.at, style: "relative", font: 13, color: muted, lineLimit: 1, ...LEFT }) : second("Fether", 13, LEFT))),
       List({ id: "findings", spacing: 0 }, items.map(x => opens(x, t(x.text, 13, x.level === "info" ? "regular" : "semibold", { lineLimit: 3, height: 54, ...LEFT, frameAlign: "topLeading" })))));
     const top = (d, z) => HStack({ spacing: 14 }, lamp(s, d, 28), VStack({ align: "leading", spacing: 2, ...LEFT }, when(15), verdict(s, z)));
-    const vers = (lib, lw = 82) => VStack({ align: "leading", spacing: 4 }, ver("DS", s.ds, s.dsV, 13, lw), ver("Systemcore", s.sc, s.scV, 13, lw), lib ? ver("mrclib", s.lib, s.libV, 13, lw) : null);
+    const vers = (lib, lw = 82) => VStack({ align: "leading", spacing: 4 }, ver("DS", s.ds, s.dsV, s.dsR, 13, lw), ver("Systemcore", s.sc, s.scV, s.scR, 13, lw), lib ? ver("mrclib", s.lib, s.libV, s.libR, 13, lw) : null);
     const list = () => List({ id: "findings", spacing: 0 }, Header({ height: 32 }, t(head, 15, "semibold", { minScale: 0.9, ...LEFT })), items.map(x => finding(x, 32)));
     if (f === "medium") return VStack({ ...base, padding: { horizontal: 4, bottom: 4 }, spacing: 8 }, top(48, 28), list());
     const hist = w => VStack({ align: "leading", spacing: 6 }, t("Last 30 checks", 15, "semibold"), histDots(s.history, w),
@@ -93,6 +99,8 @@ function issues(s) {
   if (s.status === "yellow") return "PR ready to merge";
   if (s.status === "orange") return "PR needs robot test";
   if (s.status === "blue") return "Fix waiting for App Store";
+  if (s.status === "attention") return "App Store release stuck";
+  if (s.status === "unknown") return "Check could not run";
   if (s.status === "green") return "Works with latest";
   const n = s.findings.filter(f => f.level === "red" || f.level === "orange").length;
   return n ? n + " to fix, no PR" : "No fix PR yet";

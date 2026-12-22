@@ -105,3 +105,89 @@ def should_attempt(report, tmp_path, capsys):
         assert report.main(["should-attempt", "--status", str(tmp_path / "s.json"), "--issues-out", str(tmp_path / "i.json")]) == 0
         return capsys.readouterr().out.strip().splitlines()[-1]
     return go
+
+
+class Daemon:
+    """Stands in for mrclib's simulated daemon: check.scenario()'s answers for one version, by default exactly what
+    expected_trace.json recorded. notes adds daemon log lines, cutoff changes the watchdog, broken fails to start."""
+
+    def __init__(self, notes=(), cutoff=125, broken=False, deaf=False):
+        self.notes, self.cutoff, self.broken, self.deaf = list(notes), cutoff, broken, deaf
+        self.expected = json.loads((WATCH / "expected_trace.json").read_text())
+
+    def scenario(self, name: str) -> dict:
+        import re
+        if self.broken:
+            return {"events": [], "daemon": ["no server"], "cli": ""}
+        control = {"ev": "control", "ds": True, "enabled": True, "watchdog": True, "estop": False, "t": 1.0,
+                   "mode": 1 if name == "auto" else 2, "opmode": self.expected["teleop_opmode"][0], "supports_opmodes": True}
+        events = [{"ev": "ready", "server_ready": True}, control]
+        if name == "teleop":
+            events.append({"ev": "descriptors", "count": 1, "descriptors": [self.expected["descriptor"]]})
+            for row in self.expected["trace"]:
+                axes, b, am, bm = re.fullmatch(r"axes=(\[.*\]) buttons=(\w+) avail_axes=(\w+) avail_buttons=(\w+)", row).groups()
+                events.append({"ev": "joysticks", "sticks": [{"axes": json.loads(axes), "buttons": int(b, 16),
+                                                              "axes_mask": int(am, 16), "buttons_mask": int(bm, 16)}]})
+        if name == "drop":
+            events.append({**control, "t": 2.0, "watchdog": False})
+        daemon = ["1234567: UDP disconnect timeout in daemon", "1234567: UDP disconnect timeout in daemon after 1234567",
+                  f"1234567: Watchdog timeout in daemon after {self.cutoff}000000", *self.notes]
+        cli = "robot replying\n[robot] teleop\nprobe tick\nprobe warning\n"
+        return {"events": events, "daemon": daemon, "cli": cli.replace("robot replying", "") if self.deaf else cli}
+
+
+OLD, NEWEST = "2027.1.0-alpha-1-119-gc10fca9", "2027.1.3"
+
+
+@pytest.fixture
+def run_check(check, tmp_path, monkeypatch):
+    """Runs check.py --daily with the network, Docker, Swift and the daemon replaced. daemons maps an mrclib version
+    to a Daemon; missing lists versions that cannot be downloaded."""
+    def go(daemons=None, missing=(), state=None, newest=NEWEST, tags_fail=False, docker_fail=False, args=()):
+        daemons = daemons or {}
+        base = json.loads((WATCH / "baseline.json").read_text())["simulated"]
+
+        def ls_tags(repo):
+            if tags_fail:
+                raise RuntimeError("git ls-remote: no route to host")
+            return {check.DS_REPO: [base["ds"]], check.WPILIB_REPO: [base["wpilib"]],
+                    check.SC_REPO: [base["systemcore_beta"], base["systemcore_alpha"]]}[repo]
+
+        def fetch(url, dest=None, timeout=0):
+            raise RuntimeError(f"fetch failed: {url}: HTTP Error 404: Not Found")
+
+        def get_mrclib(v):
+            if v in missing:
+                return real_get(v)
+            d = tmp_path / v
+            d.mkdir(exist_ok=True)
+            return d
+
+        def ensure_docker():
+            if docker_fail:
+                raise RuntimeError("docker pull debian:trixie: no route to host")
+        real_get, tested = check.get_mrclib, []
+        expected = json.loads((WATCH / "expected_trace.json").read_text())
+        monkeypatch.setattr(check, "WORK", tmp_path / "work")
+        monkeypatch.setattr(check, "ls_tags", ls_tags)
+        monkeypatch.setattr(check, "fetch", fetch)
+        monkeypatch.setattr(check, "mrclib_versions", lambda: [OLD, newest])
+        monkeypatch.setattr(check, "get_mrclib", get_mrclib)
+        monkeypatch.setattr(check, "ensure_docker", ensure_docker)
+        monkeypatch.setattr(check, "build_cli", lambda: Path("fether-cli"))
+        monkeypatch.setattr(check, "swift_bin", lambda: "true")
+        monkeypatch.setattr(check, "api_version", lambda d: expected["api_version"])
+        monkeypatch.setattr(check, "header_digest", lambda d: expected["headers"])
+
+        def scenario(d, cli, name, cli_args, seconds):
+            if name == "teleop":
+                tested.append(d.name)
+            return daemons.get(d.name, Daemon()).scenario(name)
+        monkeypatch.setattr(check, "scenario", scenario)
+        out, argv = tmp_path / "check.json", ["--daily", *args]
+        if state is not None:
+            (tmp_path / "state.json").write_text(json.dumps(state))
+            argv += ["--state", str(tmp_path / "state.json")]
+        assert check.main([*argv, "--out", str(out)]) == 0
+        return {**json.loads(out.read_text()), "tested": tested}
+    return go
