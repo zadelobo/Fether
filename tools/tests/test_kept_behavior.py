@@ -81,7 +81,7 @@ def test_attempts(github, should_attempt, run_report):
     assert should_attempt(status_json(TAG_254, latest={**LATEST, "ds": "v2027.2.0"})) == "yes"  # a new release
     key = "3e2190597a03"
     pr = github.add_pr("protocol-watch/fix-1", body=f"<!-- protocol-watch:finding={key} -->", state="closed")
-    pr["closed_at"] = "2027-01-01T00:00:00Z"
+    pr["closed_at"] = pr["updated_at"] = "2027-01-01T00:00:00Z"
     assert should_attempt(status_json(TAG_254)) == "yes"  # you closed its fix PR: try again
     assert github.items[n]["state"] == "open"
 

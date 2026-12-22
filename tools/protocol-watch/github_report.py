@@ -36,6 +36,11 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import trust  # noqa: E402
+from trust import defang  # noqa: E402
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "zadelobo/Fether")
 API = f"https://api.github.com/repos/{REPO}"
@@ -61,6 +66,10 @@ def gh(method: str, path: str, body: dict | None = None):
             return json.loads(data) if data else None
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"{method} {path}: HTTP {e.code} {e.read().decode(errors='replace')[:300]}") from None
+
+
+def gh_list(path: str):
+    return trust.pages(gh, path)  # gh is looked up here, so a test can replace it
 
 
 def summary(text: str) -> None:
@@ -122,7 +131,7 @@ def season_milestone(status: dict) -> int | None:
     if not ym:
         return None
     title = f"{ym.split('.')[0]} season"
-    for m in gh("GET", "/milestones?state=all&per_page=100") or []:
+    for m in gh_list("/milestones?state=all"):
         if m["title"] == title:
             return m["number"]
     return gh("POST", "/milestones", {"title": title, "description": "FRC season tracked by the protocol watch"})["number"]
@@ -131,34 +140,30 @@ def season_milestone(status: dict) -> int | None:
 _threads: dict[int, str] = {}
 
 
-def thread_text(number: int, body: str | None) -> str:
-    if number not in _threads:
-        text = body or ""
-        for c in gh("GET", f"/issues/{number}/comments?per_page=100") or []:
-            text += c.get("body") or ""
-        _threads[number] = text
-    return _threads[number]
+def thread_text(item: dict) -> str:
+    """What allowlisted authors wrote on an issue or PR. Markers from anyone else do not count."""
+    n = item["number"]
+    if n not in _threads:
+        _threads[n] = trust.trusted_text(gh, item)
+    return _threads[n]
 
 
-def markers(text: str, kind: str) -> set[str]:
-    return set(re.findall(rf"protocol-watch:{kind}=([0-9a-f]+)", text))
+def markers(item: dict, kind: str) -> set[str]:
+    return set(trust.markers(thread_text(item), f"protocol-watch:{kind}"))
 
 
 def open_fix_pr() -> dict | None:
-    for pr in gh("GET", "/pulls?state=open&per_page=100") or []:
-        if pr["head"]["ref"].startswith("protocol-watch/") and not pr["head"]["ref"].startswith("protocol-watch/test-"):
-            return pr
-    return None
+    return next((pr for pr in gh_list("/pulls?state=open") if trust.is_fix_pr(pr)), None)
 
 
 def watch_issues(state: str) -> list[dict]:
-    return [it for it in gh("GET", f"/issues?state={state}&labels={LABEL}&per_page=100") or []
+    return [it for it in gh_list(f"/issues?state={state}&labels={LABEL}")
             if "pull_request" not in it and not it["title"].startswith("Protocol watch: test")]
 
 
 def issue_for(fkey: str, issues: list[dict]) -> dict | None:
     for it in issues:
-        if fkey in markers(thread_text(it["number"], it.get("body")), "finding"):
+        if fkey in markers(it, "finding"):
             return it
     return None
 
@@ -167,18 +172,18 @@ def pr_covers(pr: dict | None, fkey: str) -> bool:
     """A fix PR covers a finding it is marked for. One with no finding marker covers every finding."""
     if not pr:
         return False
-    marks = markers(thread_text(pr["number"], pr.get("body")), "finding")
+    marks = markers(pr, "finding")
     return not marks or fkey in marks
 
 
 def retry_asked(fkey: str, issue: dict) -> int | None:
     """A fix PR for this finding that you closed (not merged) after the issue's last update asks for another try."""
     last = issue.get("updated_at") or ""
-    for p in gh("GET", "/pulls?state=closed&per_page=30&sort=updated&direction=desc") or []:
-        ref = p["head"]["ref"]
-        if (ref.startswith("protocol-watch/") and not ref.startswith("protocol-watch/test-") and not p.get("merged_at")
-                and (p.get("closed_at") or "") > last
-                and fkey in markers(thread_text(p["number"], p.get("body")), "finding")):
+    for p in gh_list("/pulls?state=closed&sort=updated&direction=desc"):
+        if (p.get("updated_at") or "") <= last:
+            break  # newest update first: nothing older was closed after the issue's last update
+        if (trust.is_fix_pr(p) and not p.get("merged_at") and (p.get("closed_at") or "") > last
+                and fkey in markers(p, "finding")):
             return p["number"]
     return None
 
@@ -202,7 +207,7 @@ def should_attempt(args) -> int:
             reasons.append(f"new finding: {f['text']}")
             continue
         mapping[f["text"]] = iss["number"]
-        if f"{fk}{vk}" not in markers(thread_text(iss["number"], iss.get("body")), "seen"):
+        if f"{fk}{vk}" not in markers(iss, "seen"):
             attempt = True
             reasons.append(f"issue #{iss['number']} has not seen these versions yet")
         elif (n := retry_asked(fk, iss)):
@@ -226,8 +231,13 @@ def why_text(final: dict, pr: dict | None, left: list[dict], pr_status) -> str:
                if final["status"] == "yellow" else
                f"Fix PR #{pr['number']} clears every finding in the check on its branch, but it needs a test on a "
                f"physical robot before you merge it (it changes the app's protocol code, or is labelled `{ROBOT_LABEL}`).")
+    elif (final["github"].get("pr") or {}).get("needs_checker_review"):
+        why = (f"Fix PR #{pr['number']} changes the checker, the release tools or a workflow, so the check cannot vouch "
+               f"for it: a person must review it. Graded by the checker on main, its branch still shows "
+               f"{len(left)} finding(s)." if pr_status else
+               f"Fix PR #{pr['number']} changes the checker, the release tools or a workflow: a person must review it.")
     elif pr:
-        left_txt = "".join(f"\n- **{f['level']}**: {f['text']}" for f in left) if pr_status else ""
+        left_txt = "".join(f"\n- **{f['level']}**: {defang(f['text'])}" for f in left) if pr_status else ""
         why = (f"Fix PR #{pr['number']} is open, but it does not clear every finding: on its branch "
                f"`check.py --daily` still reports these:{left_txt or ' (the branch could not be checked)'}")
     elif os.environ.get("ATTEMPT_DECISION") == "no":
@@ -244,7 +254,7 @@ def why_text(final: dict, pr: dict | None, left: list[dict], pr_status) -> str:
     else:
         why = "Claude Code attempted a fix, but no attempt passed the tests and the check, so no PR was opened."
     if notes:
-        why += "\n\n<details><summary>What was attempted</summary>\n\n" + notes[:6000] + "\n\n</details>"
+        why += "\n\n<details><summary>What was attempted</summary>\n\n" + defang(notes[:6000]) + "\n\n</details>"
     return why
 
 
@@ -252,7 +262,7 @@ def issue_body(status: dict, f: dict, why: str, fp: str, previous: int | None = 
     lines = []
     if previous:
         lines += [f"**This finding is back.** It was tracked in #{previous}, which was closed.", ""]
-    lines += [status.get("report_md", ""), "", "### Finding", "", f"**{f['level']}**: {f['text']}", "",
+    lines += [status.get("report_md", ""), "", "### Finding", "", f"**{f['level']}**: {defang(f['text'])}", "",
               "### Fix attempt", "", why, "",
               "### What a person needs to do", "",
               "Check the finding against `tools/protocol-watch/FIXING.md`. For a protocol change, capture the official "
@@ -300,8 +310,8 @@ def app_store() -> dict:
         out["lookup_ok"] = False
         out["note"] = f"App Store lookup failed: {e}"[:200]
     live_v = vtuple(out["live"]["version"]) if out["live"] else None
-    rel = next((r for r in gh("GET", "/releases?per_page=10") or []
-                if not r["draft"] and re.fullmatch(r"v\d+\.\d+(\.\d+)?", r["tag_name"])), None)
+    rel = next((r for r in gh_list("/releases") if not r["draft"] and trust.allowed(r.get("author"))
+                and re.fullmatch(r"v\d+\.\d+(\.\d+)?", r["tag_name"])), None)
     if rel:
         body, version = rel.get("body") or "", rel["tag_name"][1:]
         if live_v is not None and live_v >= vtuple(version):
@@ -312,10 +322,10 @@ def app_store() -> dict:
             state = "github"  # a release with no App Store build (v1.0.0 was built from source)
         out["release"] = {"version": version, "tag": rel["tag_name"], "url": rel["html_url"],
                           "published_at": rel.get("published_at"), "state": state}
-    for it in gh("GET", f"/issues?state=open&labels={AWAITING}&per_page=100") or []:
+    for it in gh_list(f"/issues?state=open&labels={AWAITING}"):
         if "pull_request" in it:
             continue
-        want = re.findall(r"release:awaiting=([0-9.]+)", thread_text(it["number"], it.get("body")))
+        want = trust.markers(thread_text(it), "release:awaiting", r"[0-9.]+")
         out["awaiting"].append({"number": it["number"], "url": it["html_url"], "title": it["title"],
                                 "version": max(want, key=vtuple) if want else None})
     # A merged fix is on main but not yet in the app teams download.
@@ -346,25 +356,33 @@ def report(args) -> int:
         # It needs a robot test when labelled so, or when it changes the app or its protocol code (anything under
         # ios/), which only a physical robot can confirm.
         labels = [l["name"] for l in pr.get("labels", [])]
-        files = [f["filename"] for f in gh("GET", f"/pulls/{pr['number']}/files?per_page=100") or []]
-        robot = ROBOT_LABEL in labels or any(f.startswith("ios/") for f in files)
-        result["pr"]["needs_robot_test"] = robot
+        files = trust.changed_paths(gh, pr["number"])
+        robot = ROBOT_LABEL in labels or trust.changes_app(files)
+        # A PR that changes the checker, the release tools or a workflow cannot vouch for itself.
+        checker = trust.changes_checker(files)
+        result["pr"]["needs_robot_test"], result["pr"]["needs_checker_review"] = robot, checker
         # Tie the PR to the findings it was opened for, so later runs open no second PR or issue for them.
-        if found and not markers(thread_text(pr["number"], pr.get("body")), "finding"):
+        if found and not markers(pr, "finding"):
             gh("POST", f"/issues/{pr['number']}/comments",
                {"body": "The daily protocol watch tracks this PR as the fix for these findings. While it is open, the "
-                        "watch opens no other PR or issue for them.\n\n" + "\n".join(f"- {f['text']}" for f in found) +
+                        "watch opens no other PR or issue for them.\n\n" + "\n".join(f"- {defang(f['text'])}" for f in found) +
                         "\n\n" + status.get("report_md", "") + "\n\n" +
                         "\n".join(f"<!-- protocol-watch:finding={finding_key(f)} -->" for f in found)})
-        if needs_fix and pr_status and not left:
+        if needs_fix and checker:
+            set_color("red", f"Fix PR #{pr['number']} changes the checker: a person must review it")
+        elif needs_fix and pr_status and not left:
             set_color("orange" if robot else "yellow",
                       f"Fix PR #{pr['number']} needs a robot test" if robot else f"Fix PR #{pr['number']} is ready to merge")
-    if needs_fix and final["status"] not in ("yellow", "orange"):
+    if needs_fix and final["status"] not in ("yellow", "orange") and not (result["pr"] or {}).get("needs_checker_review"):
         set_color("red", f"Fix PR #{pr['number']} does not fix it yet" if pr else "Fether needs a fix, no fix PR yet")
 
+    final["github"] = result
     why = why_text(final, pr, left, pr_status)
     prs = result.get("pr") or {}
+    # The checker flag joins the fingerprint only when set, so the fingerprints already on issues still match.
     pr_state = [prs.get("number"), prs.get("findings_left"), prs.get("needs_robot_test"), final["status"]] if prs else None
+    if prs.get("needs_checker_review"):
+        pr_state.append("checker")
     vk = versions_key(status)
     open_issues, closed_issues = watch_issues("open"), None
     if found:
@@ -379,19 +397,18 @@ def report(args) -> int:
             closed_issues = closed_issues if closed_issues is not None else watch_issues("closed")
             prev = issue_for(fk, closed_issues)
             ym = year_major(status.get("latest", {}).get("systemcore_beta", ""))
-            iss = gh("POST", "/issues", {"title": f"Protocol watch{f' ({ym})' if ym else ''}: {f['text']}"[:120],
+            iss = gh("POST", "/issues", {"title": defang(f"Protocol watch{f' ({ym})' if ym else ''}: {f['text']}"[:120]),
                                          "body": issue_body(status, f, why, fp, prev["number"] if prev else None),
                                          "labels": [LABEL] + vlabels, **({"milestone": milestone} if milestone else {})})
             _threads[iss["number"]] = iss.get("body") or ""
             open_issues.append(iss)
             summary(f"Opened issue #{iss['number']}" + (f" (back from #{prev['number']})" if prev else "") + f": {f['text']}")
         elif iss:
-            text = thread_text(iss["number"], iss.get("body"))
-            if f"{fk}{vk}" not in markers(text, "seen"):
+            if f"{fk}{vk}" not in markers(iss, "seen"):
                 gh("POST", f"/issues/{iss['number']}/comments",
                    {"body": "**Still present** with the versions below.\n\n" + issue_body(status, f, why, fp)})
                 summary(f"Issue #{iss['number']}: still present in these versions")
-            elif f"protocol-watch:fp={fp}" not in text:
+            elif fp not in markers(iss, "fp"):
                 gh("POST", f"/issues/{iss['number']}/comments",
                    {"body": f"Status: **{final['status']}**. The fix PR changed.\n\n" + issue_body(status, f, why, fp)})
                 summary(f"Issue #{iss['number']}: fix PR changed")
@@ -405,7 +422,7 @@ def report(args) -> int:
             # A merged fix's issue stays open until the fix is live on the App Store (.github/workflows/release.yml).
             if "awaiting-release" in {l["name"] for l in it.get("labels", [])}:
                 continue
-            marks = markers(thread_text(it["number"], it.get("body")), "finding")
+            marks = markers(it, "finding")
             if marks and not (marks & current):
                 gh("POST", f"/issues/{it['number']}/comments",
                    {"body": "**No longer seen**: the daily check on `main` no longer reports this finding with the "
@@ -414,7 +431,6 @@ def report(args) -> int:
                 result["closed"].append(it["number"])
                 summary(f"Closed issue #{it['number']}: no longer seen")
     result["issue"] = result["issues"][0] if result["issues"] else None
-    final["github"] = result
     try:
         final["app_store"] = app_store()
     except Exception as e:  # never let the App Store side stop the status from publishing

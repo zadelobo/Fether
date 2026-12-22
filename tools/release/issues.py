@@ -26,12 +26,15 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "protocol-watch"))
+import trust  # noqa: E402
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "zadelobo/Fether")
 API = f"https://api.github.com/repos/{REPO}"
 WATCH = "protocol-watch"
 AWAITING = "awaiting-release"
-FIX_PREFIX = "protocol-watch/fix-"
 REFS = re.compile(r"(?i)\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?|refs?)\s*:?\s+#(\d+)")
 STORE = "https://apps.apple.com/app/fether-robot-control/id6848372530"
 RUN_URL = (f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{REPO}/actions/runs/"
@@ -57,8 +60,18 @@ def vtuple(s):
     return tuple((parts + [0, 0, 0])[:3])
 
 
-def comments(n):
-    return " ".join(c.get("body") or "" for c in gh("GET", f"/issues/{n}/comments?per_page=100") or [])
+def gh_list(path):
+    return trust.pages(gh, path)
+
+
+def awaited(issue):
+    """The versions an issue waits for, and what allowlisted authors wrote on it."""
+    text = trust.trusted_text(gh, issue)
+    return [vtuple(v) for v in trust.markers(text, "release:awaiting", r"[0-9.]+")], text
+
+
+def awaiting_issues():
+    return [it for it in gh_list(f"/issues?state=open&labels={AWAITING}") if "pull_request" not in it]
 
 
 def nums(text):
@@ -66,25 +79,17 @@ def nums(text):
 
 
 def gate(args):
-    prs = gh("GET", f"/commits/{args.sha}/pulls") or []
-    pr = next((p for p in prs if p.get("merged_at") and p["head"]["ref"].startswith(FIX_PREFIX)
-               and p["base"]["ref"] == "main"), None)
+    pr = next((p for p in gh_list(f"/commits/{args.sha}/pulls") if p.get("merged_at") and trust.is_fix_pr(p)), None)
     if not pr:
         return
-    files, page = [], 1
-    while True:
-        got = gh("GET", f"/pulls/{pr['number']}/files?per_page=100&page={page}") or []
-        files += [f["filename"] for f in got]
-        if len(got) < 100:
-            break
-        page += 1
+    paths = trust.changed_paths(gh, pr["number"])
     issues = []
     for n in dict.fromkeys(int(x) for x in REFS.findall(pr.get("body") or "")):
         it = gh("GET", f"/issues/{n}")
         if "pull_request" not in it and WATCH in {l["name"] for l in it.get("labels", [])}:
             issues.append(n)
     print(f"pr={pr['number']}")
-    print(f"app={'yes' if any(f.startswith('ios/') for f in files) else 'no'}")
+    print(f"app={'yes' if trust.changes_app(paths) else 'no'}")
     print(f"issues={' '.join(map(str, issues))}")
 
 
@@ -136,11 +141,11 @@ def publish(args):
     except RuntimeError:
         pass
     pr = gh("GET", f"/pulls/{args.pr}")
-    prev = next((r["tag_name"] for r in gh("GET", "/releases?per_page=30") or []
+    prev = next((r["tag_name"] for r in gh_list("/releases")
                  if not r["draft"] and r["tag_name"].startswith("v")), "")
     tracked = ", ".join(f"#{n}" for n in nums(args.issues))
     lines = [f"A protocol watch fix: Fether keeps working with the latest FIRST Driver Station and Systemcore releases.",
-             "", "## What changed", "", f"- {pr['title']} (#{pr['number']})"]
+             "", "## What changed", "", f"- {trust.defang(pr['title'])} (#{pr['number']})"]
     if tracked:
         lines.append(f"- Fixes the protocol watch findings in {tracked}")
     lines += ["", "## Install", "",
@@ -169,9 +174,9 @@ def mark_live(version):
 
 def waiting():
     """Whether anything waits on the App Store: an awaiting-release issue, or a release not yet marked live."""
-    if [it for it in gh("GET", f"/issues?state=open&labels={AWAITING}&per_page=100") or [] if "pull_request" not in it]:
+    if awaiting_issues():
         return True
-    rel = next((r for r in gh("GET", "/releases?per_page=5") or [] if not r["draft"]), None)
+    rel = next((r for r in gh_list("/releases") if not r["draft"] and trust.allowed(r.get("author"))), None)
     return bool(rel and "<!-- release:store -->" in (rel.get("body") or "") and "is live on the" not in rel["body"])
 
 
@@ -184,13 +189,10 @@ def live(args):
         print("The App Store does not serve Fether yet: nothing is live, nothing to close")
         return
     mark_live(args.version)
-    issues = gh("GET", f"/issues?state=open&labels={AWAITING}&per_page=100") or []
     live_v = vtuple(args.version)
-    for it in issues:
-        if "pull_request" in it:
-            continue
-        n, text = it["number"], comments(it["number"])
-        wanted = [vtuple(v) for v in re.findall(r"release:awaiting=([0-9.]+)", text)]
+    for it in awaiting_issues():
+        n = it["number"]
+        wanted, text = awaited(it)
         if not wanted:
             continue
         need = max(wanted)
@@ -207,7 +209,7 @@ def live(args):
             print(f"#{n}: closed, {args.version} is live")
         elif (args.review_state in ("REJECTED", "METADATA_REJECTED", "INVALID_BINARY")
               and args.review_version and vtuple(args.review_version) == need
-              and f"release:rejected={need_s}" not in text):
+              and need_s not in trust.markers(text, "release:rejected", r"[0-9.]+")):
             gh("POST", f"/issues/{n}/comments", {"body":
                f"**App Review did not approve Fether {need_s}** ({args.review_state}). The fix is on main but not "
                f"on the App Store. Read Apple's message in App Store Connect, resolve it, and resubmit there; this "
