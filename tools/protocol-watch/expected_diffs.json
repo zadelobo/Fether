@@ -1,0 +1,7 @@
+{
+  "note": "Differences from expected_trace.json that are right for one mrclib version, and why. Each entry is {\"level\", \"text\", \"reason\"}: a finding with exactly that level and text (measured times aside) on exactly that version is reported as info. Only a person adds one, after confirming it on a robot; the validate job refuses a drafted patch that changes this file.",
+  "versions": {
+    "2027.1.0-alpha-1-119-gc10fca9": [],
+    "2027.1.3": []
+  }
+}

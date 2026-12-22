@@ -57,6 +57,11 @@ jobs:
         with:
           path: ${{ runner.temp }}/pw-work/swift
           key: swift-6.0.3-ubuntu24.04
+      - name: mrclib versions
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pw-work/mrclib
+          key: mrclib-${{ hashFiles('tools/protocol-watch/baseline.json', 'tools/protocol-watch/probe_robot.cpp') }}
       - name: Previous status
         # The last published status carries the history and the simulated versions forward.
         # The branch is the old home of the status: it is read only until the site has one.
@@ -147,6 +152,11 @@ jobs:
         with:
           path: ${{ runner.temp }}/pw-work/swift
           key: swift-6.0.3-ubuntu24.04
+      - name: mrclib versions, restored only for the same reason
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pw-work/mrclib
+          key: mrclib-${{ hashFiles('tools/protocol-watch/baseline.json', 'tools/protocol-watch/probe_robot.cpp') }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pw-check
@@ -237,6 +247,11 @@ jobs:
         with:
           path: ${{ runner.temp }}/pw-work/swift
           key: swift-6.0.3-ubuntu24.04
+      - name: mrclib versions, restored only for the same reason
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pw-work/mrclib
+          key: mrclib-${{ hashFiles('tools/protocol-watch/baseline.json', 'tools/protocol-watch/probe_robot.cpp') }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pw-check
@@ -363,6 +378,11 @@ jobs:
         with:
           path: ${{ runner.temp }}/pw-work/swift
           key: swift-6.0.3-ubuntu24.04
+      - name: mrclib versions, restored only for the same reason
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pw-work/mrclib
+          key: mrclib-${{ hashFiles('tools/protocol-watch/baseline.json', 'tools/protocol-watch/probe_robot.cpp') }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pw-check

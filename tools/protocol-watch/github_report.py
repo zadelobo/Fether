@@ -249,7 +249,7 @@ def why_text(final: dict, pr: dict | None, left: list[dict], pr_status) -> str:
                f"{len(left)} finding(s)." if pr_status else
                f"Fix PR #{pr['number']} changes the checker, the release tools or a workflow: a person must review it.")
     elif pr:
-        left_txt = "".join(f"\n- **{f['level']}**: {defang(f['text'])}" for f in left) if pr_status else ""
+        left_txt = "".join(f"\n- **{f['level']}**: {named(f)}" for f in left) if pr_status else ""
         why = (f"Fix PR #{pr['number']} is open, but it does not clear every finding: on its branch "
                f"`check.py --daily` still reports these:{left_txt or ' (the branch could not be checked)'}")
     elif os.environ.get("ATTEMPT_DECISION") == "no":
@@ -392,6 +392,12 @@ def decide_color(change: bool, error: bool, pr: str, problem: bool, pending: boo
     if error:
         return "unknown"
     return "attention" if problem else "blue" if pending else "green"
+
+
+def named(f: dict) -> str:
+    """A finding's text for people, with the mrclib version it was seen on when the text does not say."""
+    v = f.get("mrclib")
+    return defang(f["text"]) + (f" (mrclib {v})" if v and v not in f["text"] else "")
 
 
 def headline(color: str, status: dict, pr: dict | None, info: dict, store: dict) -> str:
@@ -580,7 +586,8 @@ How to work:
    {", ".join(sorted(patch_filter.FORBIDDEN))}.
 2. Run `swift test` in ios/Packages/FetherCore, then
    `python3 tools/protocol-watch/check.py --daily --out .protocol-watch/after.json`. The fix counts when the tests pass
-   and no targeted finding is left. A docs-only change never counts.
+   and no targeted finding is left, on every mrclib version the check runs: a fix for the newest release must keep
+   working with the older ones. A docs-only change never counts.
 3. Commit locally, on the branch you are on. Do not push, open a PR or call GitHub: you have no permission to, and
    later steps do it. A separate job grades your patch again with main's own checker, so a change to the checker
    does not help your patch pass and sends it to a person for review.
@@ -600,7 +607,7 @@ def grade(args) -> int:
         with open(args.notes, "w") as f:
             f.write("The check could not run on the patched code.\n" if left is None else
                     "Main's checker still reports these on the patched code:\n\n" +
-                    "\n".join(f"- **{x['level']}**: {defang(x['text'])}" for x in left) + "\n")
+                    "\n".join(f"- **{x['level']}**: {named(x)}" for x in left) + "\n")
     print(f"clear={'yes' if left == [] else 'no'}")
     return 0
 

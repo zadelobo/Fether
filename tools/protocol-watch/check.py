@@ -45,7 +45,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from findings import error_keys, overall  # noqa: E402
+from findings import error_keys, overall, steady  # noqa: E402
 
 REPO = HERE.parent.parent
 PKG = REPO / "ios" / "Packages" / "FetherCore"
@@ -218,23 +218,41 @@ def ensure_docker() -> None:
             raise RuntimeError(f"docker pull {TRIXIE.split('@')[0]}: {p.stderr.strip()}")
 
 
+class DownloadError(RuntimeError):
+    """An mrclib version could not be fetched: the check could not run against it, which is not Fether's fault."""
+
+
 def get_mrclib(version: str) -> Path:
+    """The headers, library and probe of one mrclib version, from the work folder when they are already there."""
     d = WORK / "mrclib" / version
-    if (d / "probe_robot").exists():
-        return d
     for c in ["headers", "linuxx86-64"]:
+        if (d / c).is_dir():
+            continue
         z = d / f"{c}.zip"
-        fetch(f"{MAVEN}/{version}/mrclib-cpp-{version}-{c}.zip", z)
-        with zipfile.ZipFile(z) as zf:
-            zf.extractall(d / c)
+        try:
+            fetch(f"{MAVEN}/{version}/mrclib-cpp-{version}-{c}.zip", z)
+            part = d / f"{c}.part"
+            shutil.rmtree(part, ignore_errors=True)
+            with zipfile.ZipFile(z) as zf:
+                zf.extractall(part)
+        except (RuntimeError, OSError, zipfile.BadZipFile) as e:
+            raise DownloadError(str(e)) from e
+        part.rename(d / c)  # only a whole folder ever has this name, so a cache is never half a download
+        z.unlink()
     lib = next((d / "linuxx86-64").rglob("libMrcLib.so"))
+    # The probe is rebuilt when its source changed since the cached one.
+    source = HERE / "probe_robot.cpp"
+    digest, stamp = hashlib.sha256(source.read_bytes()).hexdigest(), d / "probe_robot.sha256"
+    if (d / "probe_robot").exists() and stamp.exists() and stamp.read_text() == digest:
+        return d
     # mrclib needs glibc 2.41; link here, run in Debian trixie.
-    p = run(["g++", "-std=c++20", "-O2", "-o", str(d / "probe_robot"), str(HERE / "probe_robot.cpp"),
+    p = run(["g++", "-std=c++20", "-O2", "-o", str(d / "probe_robot"), str(source),
              f"-I{d / 'headers'}", f"-L{lib.parent}", "-lMrcLib", "-Wl,--allow-shlib-undefined", "-lpthread"],
             timeout=300)
     if p.returncode != 0:
         raise RuntimeError(f"probe_robot build against mrclib {version} failed:\n{p.stderr[-3000:]}")
     (d / "libdir").write_text(str(lib.parent.relative_to(d)))
+    stamp.write_text(digest)
     return d
 
 
@@ -379,6 +397,89 @@ def conformance(d: Path, cli: Path) -> dict:
     return res
 
 
+def compare(result: dict, expected: dict) -> list[dict]:
+    """How a version decodes and behaves compared with expected_trace.json, as findings. Their texts are the keys of
+    issues on GitHub (findings.finding_key): do not reword them."""
+    out: list[dict] = []
+
+    def find(level: str, text: str) -> None:
+        out.append({"level": level, "text": text})
+
+    if result["trace"] != expected["trace"]:
+        diff = next((i for i, (a, b) in enumerate(zip(result["trace"], expected["trace"])) if a != b),
+                    min(len(result["trace"]), len(expected["trace"])))
+        got = result["trace"][diff] if diff < len(result["trace"]) else "(nothing)"
+        want = expected["trace"][diff] if diff < len(expected["trace"]) else "(nothing)"
+        find("break", f"Joystick decode differs from the verified version at step {diff}: "
+                      f"got {got}, expected {want}")
+    if result["descriptor"] != expected["descriptor"]:
+        find("break", f"Joystick descriptor decodes differently: {result['descriptor']} "
+                      f"(verified: {expected['descriptor']})")
+    for n in sorted(set(result["daemon_notes"]) - set(expected["daemon_notes"])):
+        find("change", f"New daemon message during the test: {n}")
+    for n in sorted(set(expected["daemon_notes"]) - set(result["daemon_notes"])):
+        find("info", f"Daemon no longer logs: {n}")
+    if result["api_version"] != expected["api_version"]:
+        find("info", f"mrclib API version {expected['api_version']} -> {result['api_version']}")
+    changed = [h for h, x in result["headers"].items() if expected["headers"].get(h) != x]
+    # DsComms.h/.hpp hold what the daemon decodes from the DS; the
+    # others are the robot program's side (op-mode lists, console).
+    wire = [h for h in changed if h.startswith("DsComms.")]
+    if wire:
+        find("info", "mrclib headers for decoded DS data changed: " + ", ".join(wire))
+    if set(changed) - set(wire):
+        find("info", "mrclib robot-side headers changed: " + ", ".join(sorted(set(changed) - set(wire))))
+    if result["teleop_opmode"] != expected["teleop_opmode"] or result["supports_opmodes"] != expected["supports_opmodes"]:
+        find("change", f"Op-mode handling changed: opmode {result['teleop_opmode']} "
+                       f"(verified {expected['teleop_opmode']}), supports_opmodes {result['supports_opmodes']}")
+    c, e = result["drop_cutoff_ms"], expected["drop_cutoff_ms"]
+    if c is None:
+        find("change", "The daemon no longer logs its watchdog cut-off; motor cut-off timing unverified")
+    elif e is not None and c > e + 50:
+        find("change", f"Daemon watchdog cut the motors {c} ms after the last packet (verified {e} ms)")
+    return out
+
+
+def for_version(found: list[dict], version: str, newest: str, allowed: list[dict]) -> list[dict]:
+    """A version's findings, as they are reported. allowed is its list in expected_diffs.json: a finding with exactly
+    that level and text (measured times aside) becomes info. On the newest version a finding keeps its plain text, so
+    it keeps the key its issue already has; on any other supported version the text, and so the key, names it."""
+    out = []
+    for f in found:
+        why = next((a["reason"] for a in allowed if a["level"] == f["level"] and steady(a["text"]) == steady(f["text"])), None)
+        if why is not None and f["level"] in ("break", "change"):
+            f = {"level": "info", "text": f"Expected on mrclib {version} ({why}): {f['text']}"}
+        elif version != newest:
+            if f["level"] == "info":
+                continue  # how an old version differs is known: only its problems matter
+            f = {**f, "text": f"On mrclib {version}: {f['text']}"}
+        out.append({**f, "mrclib": version})
+    return out
+
+
+def test_version(version: str, newest: str, cli: Path, expected: dict | None, allowed: list[dict]) -> tuple[dict | None, list[dict], float]:
+    """(result, findings, seconds) of the conformance run against one mrclib version."""
+    t0 = time.time()
+    log(f"conformance against mrclib {version}")
+    result, found = None, []
+    try:
+        d = get_mrclib(version)
+        result = conformance(d, cli)
+        result.update(mrclib=version, api_version=api_version(d), headers=header_digest(d))
+        found = [{"level": "break", "text": h} for h in result["hard"]] + (compare(result, expected) if expected else [])
+    except Exception as e:
+        # An error names its version too. The newest version's wording is the one it always had.
+        text = (f"Conformance test could not run: {e}" if version == newest or not isinstance(e, DownloadError)
+                else f"it could not be downloaded: {e}")
+        found = [{"level": "error", "text": text}]
+    return result, for_version(found, version, newest, allowed), round(time.time() - t0, 1)
+
+
+def versions_table(runs: list[dict]) -> str:
+    return "\n".join(["### Conformance by mrclib version", "", "| mrclib | Result | Time |", "| --- | --- | --- |",
+                      *(f"| {r['mrclib']}{' (newest)' if r['newest'] else ''} | {r['result']} | {r['seconds']} s |" for r in runs)])
+
+
 # ---------------------------------------------------------------- main
 
 def release_links(latest: dict, simulated: dict, robot_tested: dict, mrclib_tested: str | None) -> dict:
@@ -479,6 +580,8 @@ def main(argv: list[str] | None = None) -> int:
         simulated.update({k: v for k, v in state["latest"].items() if k in simulated})
     expected = json.loads((HERE / "expected_trace.json").read_text()) if (HERE / "expected_trace.json").exists() else None
 
+    diffs = json.loads((HERE / "expected_diffs.json").read_text())["versions"]
+
     findings: list[dict] = []
 
     # Finding levels: "break" (Fether no longer works with the new release), "change" (the new release behaves
@@ -520,7 +623,7 @@ def main(argv: list[str] | None = None) -> int:
         findings.append({"level": "info", "text": f"Version mismatch: Systemcore {year_major(latest['systemcore_beta'])} says image, WPILib and DS "
                        f"Year.Major must match, but the newest public Driver Station is {latest['ds']}"})
 
-    result = {}
+    result, runs = {}, []
     if args.daily:
         args.force = True
         sha = run(["git", "-C", str(REPO), "log", "-1", "--format=%h %s"], timeout=30).stdout.strip()
@@ -542,56 +645,24 @@ def main(argv: list[str] | None = None) -> int:
         try:
             ensure_docker()
             cli = build_cli()
-            v = latest.get("mrclib") or simulated["mrclib"]
-            d = get_mrclib(v)
-            log(f"conformance against mrclib {v}")
-            result = conformance(d, cli)
-            result["mrclib"] = v
-            result["api_version"] = api_version(d)
-            result["headers"] = header_digest(d)
-            for h in result["hard"]:
-                find("break", h)
-            if args.record_trace:
+            newest = latest.get("mrclib") or simulated["mrclib"]
+            # Teams stay on older images, so a fix for the newest must not break these.
+            older = [] if args.record_trace else [v for v in baseline["supported_mrclib"] if v != newest]
+            for v in [newest, *older]:
+                got, found, seconds = test_version(v, newest, cli, None if args.record_trace else expected, diffs.get(v, []))
+                findings.extend(found)
+                worst = overall(found)
+                runs.append({"mrclib": v, "newest": v == newest, "seconds": seconds,
+                             "result": {"green": "passes", "red": "needs a fix", "unknown": "could not run"}[worst]})
+                if v == newest:
+                    result = got or {}
+            if args.record_trace and result:
                 (HERE / "expected_trace.json").write_text(json.dumps({
-                    "mrclib": v, "api_version": result["api_version"], "headers": result["headers"],
+                    "mrclib": newest, "api_version": result["api_version"], "headers": result["headers"],
                     "trace": result["trace"], "daemon_notes": result["daemon_notes"],
                     "descriptor": result["descriptor"], "drop_cutoff_ms": result["drop_cutoff_ms"],
                     "teleop_opmode": result["teleop_opmode"], "supports_opmodes": result["supports_opmodes"],
                     "recorded": dt.date.today().isoformat()}, indent=2) + "\n")
-            elif expected:
-                if result["trace"] != expected["trace"]:
-                    diff = next((i for i, (a, b) in enumerate(zip(result["trace"], expected["trace"])) if a != b),
-                                min(len(result["trace"]), len(expected["trace"])))
-                    got = result["trace"][diff] if diff < len(result["trace"]) else "(nothing)"
-                    want = expected["trace"][diff] if diff < len(expected["trace"]) else "(nothing)"
-                    find("break", f"Joystick decode differs from the verified version at step {diff}: "
-                                f"got {got}, expected {want}")
-                if result["descriptor"] != expected["descriptor"]:
-                    find("break", f"Joystick descriptor decodes differently: {result['descriptor']} "
-                                f"(verified: {expected['descriptor']})")
-                for n in sorted(set(result["daemon_notes"]) - set(expected["daemon_notes"])):
-                    find("change", f"New daemon message during the test: {n}")
-                for n in sorted(set(expected["daemon_notes"]) - set(result["daemon_notes"])):
-                    findings.append({"level": "info", "text": f"Daemon no longer logs: {n}"})
-                if result["api_version"] != expected["api_version"]:
-                    findings.append({"level": "info", "text": f"mrclib API version {expected['api_version']} -> {result['api_version']}"})
-                changed = [h for h, x in result["headers"].items() if expected["headers"].get(h) != x]
-                # DsComms.h/.hpp hold what the daemon decodes from the DS; the
-                # others are the robot program's side (op-mode lists, console).
-                wire = [h for h in changed if h.startswith("DsComms.")]
-                if wire:
-                    findings.append({"level": "info", "text": "mrclib headers for decoded DS data changed: " + ", ".join(wire)})
-                if set(changed) - set(wire):
-                    findings.append({"level": "info", "text": "mrclib robot-side headers changed: "
-                                     + ", ".join(sorted(set(changed) - set(wire)))})
-                if result["teleop_opmode"] != expected["teleop_opmode"] or result["supports_opmodes"] != expected["supports_opmodes"]:
-                    find("change", f"Op-mode handling changed: opmode {result['teleop_opmode']} "
-                                   f"(verified {expected['teleop_opmode']}), supports_opmodes {result['supports_opmodes']}")
-                c, e = result["drop_cutoff_ms"], expected["drop_cutoff_ms"]
-                if c is None:
-                    find("change", "The daemon no longer logs its watchdog cut-off; motor cut-off timing unverified")
-                elif e is not None and c > e + 50:
-                    find("change", f"Daemon watchdog cut the motors {c} ms after the last packet (verified {e} ms)")
         except Exception as e:
             find("error", f"Conformance test could not run: {e}")
 
@@ -614,12 +685,16 @@ def main(argv: list[str] | None = None) -> int:
         "conformance": {k: result[k] for k in ("mrclib", "api_version", "drop_cutoff_ms", "teleop_opmode",
                                                "supports_opmodes", "daemon_notes", "hard") if k in result}
         if result else None,
+        "conformance_versions": runs,
     }
     out["links"], out["report_md"] = reference(latest, simulated, robot_tested, result.get("mrclib") if result else None)
     history.append({"at": out["checked_at"], "status": status, "accepted": bool(args.accept),
                     "errors": error_keys(out)})  # an error that repeats in the next run gets a fix attempt and an issue
     out["history"] = history[-30:]
     args.out.write_text(json.dumps(out, indent=2) + "\n")
+    if runs and os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+            f.write(versions_table(runs) + "\n\n")
     print(json.dumps({"status": status, "headline": headline, "findings": len(findings)}))
     return 0
 
