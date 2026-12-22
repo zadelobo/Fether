@@ -409,6 +409,7 @@ final class AppModel {
         }
         defaults.removeObject(forKey: Keys.removedActAsDS)
         gamepads.onInput = { [weak self] in self?.pushInput() }
+        wifi.log = { [weak self] in self?.logApp($0, $1) }
     }
 
     // MARK: Haptics

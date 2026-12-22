@@ -21,17 +21,31 @@ final class RobotPicker {
     /// Replaced only if iOS ends it.
     private var session: ASAccessorySession?
     private var active = false
-    private var prefixes: [String] = []
+    private var activating: [CheckedContinuation<Bool, Never>] = []
     private var outcome = Outcome.unavailable
     private var answer: CheckedContinuation<Outcome, Never>?
 
     func pick(prefixes: [String]) async -> Outcome {
         guard answer == nil else { return .closed }
-        self.prefixes = prefixes
         outcome = .unavailable
+        guard await activate() else { return .unavailable }
         return await withCheckedContinuation { continuation in
             answer = continuation
-            if active { return show() }
+            show(prefixes)
+        }
+    }
+
+    /// The device picked earlier for this network, if iOS still has it.
+    func accessory(for ssid: String) async -> ASAccessory? {
+        guard await activate() else { return nil }
+        return session?.accessories.first { $0.ssid == ssid }
+    }
+
+    private func activate() async -> Bool {
+        if active { return true }
+        return await withCheckedContinuation { continuation in
+            activating.append(continuation)
+            guard activating.count == 1 else { return }
             let session = ASAccessorySession()
             self.session = session
             session.activate(on: .main) { [weak self] event in
@@ -40,7 +54,14 @@ final class RobotPicker {
         }
     }
 
-    private func show() {
+    private func activated(_ success: Bool) {
+        active = success
+        let waiting = activating
+        activating = []
+        waiting.forEach { $0.resume(returning: success) }
+    }
+
+    private func show(_ prefixes: [String]) {
         session?.showPicker(for: prefixes.map(Self.item)) { [weak self] error in
             // Without an error the picker's own dismissal ends the search.
             guard let error else { return }
@@ -55,8 +76,7 @@ final class RobotPicker {
     private func handle(_ event: ASAccessoryEvent) {
         switch event.eventType {
         case .activated:
-            active = true
-            show()
+            activated(true)
         case .pickerDidPresent:
             outcome = .closed // unless something is picked
         case .accessoryAdded:
@@ -65,7 +85,7 @@ final class RobotPicker {
         case .pickerDidDismiss:
             finish()
         case .invalidated:
-            active = false
+            activated(false)
             finish()
         default:
             break
