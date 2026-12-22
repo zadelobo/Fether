@@ -26,7 +26,7 @@ An automatic release checks only the fix PR itself, but ships everything on `mai
 
 ## The steps, and re-running them
 
-1. **Version**: the patch after the newest of the last `v*` tag and every version App Store Connect has finished with, so 1.0.0 becomes 1.0.1. A version that is still editable there never shipped, so its number is used again
+1. **Version**: the patch after the newest of the last `v*` tag and every version App Store Connect has finished with, so 1.0.0 becomes 1.0.1. If `MARKETING_VERSION` in `ios/project.yml` is ahead of that, it is used instead: set it to start a new minor or major version, such as 1.1.0. A version that is still editable there never shipped, so its number is used again
 2. **Archive**, then **export and upload**
 3. **Submit for review**, released automatically once approved, as a phased release: automatic updates reach users over 7 days, and you can pause it in App Store Connect. Anyone can update by hand at once. Untick **phased** on a hand-run release for an urgent fix. What's New summarizes the commits that change the app
 4. **Tag** the commit `v<version>` and publish the **GitHub release** "Fether <version>"
