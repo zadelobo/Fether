@@ -89,6 +89,7 @@ The workflow enforces the file rules: `patch_filter.py` refuses the whole patch 
 
 - The agent commits locally and leaves the patch and `attempt.md`: for each finding, what it tried, the evidence, what is inferred rather than proven, the result of the tests and the check, and what still needs a robot test
 - The `validate` job applies the patch to `main` on a fresh machine and grades it with `main`'s checker, trace, baseline and probe. The agent's own copies of those are never used to judge it
+- Changes it left uncommitted are saved too, under `ios/`, `README.md` and `tools/protocol-watch/` only. The `fix` job's log lists the tool calls it was refused
 - If it clears the check, the `open-pr` job commits the same tree to `protocol-watch/fix-YYYYMMDD-<run>` and opens a **draft** PR into `main`. A patch that changes the checker is opened too, marked for review by a person, since only a person can judge it
 - The body has the `report_md` block, the findings, the grade, `Refs #N` for each finding's issue, and the agent's notes
 - The label `needs-robot-test` is added when the patch changes the app. The workflow treats every change under `ios/` as needing a robot test, label or not. Add the label yourself when a change elsewhere is inferred rather than proven

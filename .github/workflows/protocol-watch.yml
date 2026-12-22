@@ -207,13 +207,26 @@ jobs:
             --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git add:*),Bash(git commit:*),Bash(git diff:*),Bash(git status:*),Bash(git log:*),Bash(git show:*),Bash(strings:*),Bash(objdump:*),Bash(nm:*),Bash(swift build:*),Bash(swift test:*),Bash(python3 tools/protocol-watch/check.py:*),Bash(cat:*),Bash(ls:*),Bash(date:*)"
             --disallowedTools "WebFetch,WebSearch,Bash(git push:*),Bash(gh:*),Bash(curl:*)"
 
+      - name: What Claude Code was not allowed to do
+        if: always() && steps.claude.outputs.execution_file != ''
+        continue-on-error: true
+        env:
+          EXECUTION: ${{ steps.claude.outputs.execution_file }}
+        run: python3 tools/protocol-watch/github_report.py denials --execution "$EXECUTION"
+
       - name: Collect the patch and the notes
         id: collect
         if: always()
-        # The patch is taken from the local commit, so it is the same whether or not the agent wrote the file itself.
+        # The patch is taken from the checkout, so nothing is lost when the agent wrote no patch file, or did not commit.
+        # What it committed counts wherever it is, so patch_filter.py can refuse it. What it left uncommitted counts
+        # only where a fix may go: anything else is scratch.
         run: |
           mkdir -p "$RUNNER_TEMP/out"
-          git diff --binary --no-ext-diff --no-textconv "$GITHUB_SHA" HEAD > "$RUNNER_TEMP/out/fix.patch" || true
+          [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ] || echo "::notice::Claude Code committed nothing"
+          git reset -q || true
+          git add -A -- ios README.md tools/protocol-watch || true
+          git diff --cached --binary --no-ext-diff --no-textconv "$GITHUB_SHA" > "$RUNNER_TEMP/out/fix.patch" || true
+          git diff --cached --stat "$GITHUB_SHA" || true
           if [ -f .protocol-watch/attempt.md ] && [ ! -L .protocol-watch/attempt.md ]; then
             head -c 20000 .protocol-watch/attempt.md > "$RUNNER_TEMP/out/attempt.md"
           fi
@@ -447,6 +460,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           ATTEMPT_DECISION: ${{ needs.decide.outputs.attempt }}
           CLAUDE_OUTCOME: ${{ needs.fix.result == 'success' && needs.fix.outputs.outcome || needs.fix.result }}
+          ATTEMPT_PATCH: ${{ needs.fix.outputs.patch }}
           ATTEMPT_NOTES: ${{ runner.temp }}/pw-fix/attempt.md
           VALIDATION_NOTES: ${{ runner.temp }}/pw-validate/validate.md
           NEW_SHA: ${{ needs.open-pr.outputs.sha }}
