@@ -30,6 +30,10 @@ on:
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash # with pipefail, which the default shell lacks: a script piped into tee must still fail
+
 concurrency:
   group: protocol-watch
   cancel-in-progress: false

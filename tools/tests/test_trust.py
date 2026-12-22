@@ -144,6 +144,7 @@ def test_the_release_gate_ignores_a_fork_pr(github, issues, capsys):
     fork = github.add_pr("protocol-watch/fix-1", author="stranger", repo="stranger/Fether", files=["ios/a.swift"], merged=True)
     assert gate(issues, capsys, fork["merge_commit_sha"]) == {}
     ours = github.add_pr("protocol-watch/fix-1", files=["ios/a.swift"], merged=True)
+    github.add_label_event(ours["number"], "robot-tested")
     assert gate(issues, capsys, ours["merge_commit_sha"])["pr"] == str(ours["number"])
 
 

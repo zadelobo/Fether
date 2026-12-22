@@ -88,8 +88,7 @@ def test_checkouts_keep_no_credentials(flow, job):
     for s in steps(flow, job):
         if s.get("uses", "").startswith("actions/checkout@") and (flow, job) not in {
                 ("protocol-watch", "self-test"),  # pushes its test branch
-                ("claude", "claude"), ("claude-code-review", "claude-review"),  # the action manages git itself
-                ("release", "gate"), ("release", "release"), ("release", "live")}:
+                ("claude", "claude"), ("claude-code-review", "claude-review")}:  # the action manages git itself
             assert s["with"]["persist-credentials"] is False
 
 
@@ -129,6 +128,17 @@ def test_the_docker_image_is_pinned(check):
     assert re.fullmatch(r"debian:trixie@sha256:[0-9a-f]{64}", check.TRIXIE)
 
 
+def test_the_daemon_runs_as_x86_64(check, monkeypatch, tmp_path):
+    cmds = []
+
+    def run(cmd, **k):
+        cmds.append(cmd)
+        return __import__("subprocess").CompletedProcess(cmd, int("inspect" in cmd), "", "")
+    monkeypatch.setattr(check, "run", run)
+    check.ensure_docker()
+    assert cmds[-1] == ["docker", "pull", "-q", "--platform", "linux/amd64", check.TRIXIE]
+
+
 def test_dependabot_watches_the_actions():
     d = yaml.safe_load((ROOT / ".github/dependabot.yml").read_text())
     assert [u["package-ecosystem"] for u in d["updates"]] == ["github-actions"]
@@ -139,8 +149,7 @@ def test_no_untrusted_text_is_pasted_into_a_script(path):
     """${{ }} inside run: is replaced before bash reads it, so anything a stranger can write there is code."""
     for job in yaml.safe_load(path.read_text())["jobs"].values():
         for s in job["steps"]:
-            for expr in re.findall(r"\$\{\{(.+?)\}\}", s.get("run", "")):
-                assert re.fullmatch(r"\s*steps\.v\.outputs\.(version|build)\s*", expr), expr
+            assert "${{" not in s.get("run", ""), s
 
 
 def test_ci():

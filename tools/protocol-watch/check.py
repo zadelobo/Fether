@@ -56,6 +56,7 @@ SC_REPO = "https://github.com/LimelightVision/systemcore-os-public"
 WPILIB_REPO = "https://github.com/wpilibsuite/allwpilib"
 # Pinned to a digest, so a changed image cannot change a result. Raise it by hand: Dependabot does not read this file.
 TRIXIE = "debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c"
+AMD64 = ("--platform", "linux/amd64")  # mrclib is x86-64 only, whatever this machine is
 # Lines in the Systemcore changelog that may touch the DS link.
 KEYWORDS = re.compile(
     r"\bDS\b|driver ?station|mrccomm|netcomm|joystick|gamepad|op ?mode|control data|"
@@ -213,7 +214,7 @@ def ensure_docker() -> None:
         else:
             raise RuntimeError("dockerd did not start")
     if run(["docker", "image", "inspect", TRIXIE], timeout=60).returncode != 0:
-        p = run(["docker", "pull", "-q", TRIXIE], timeout=600)
+        p = run(["docker", "pull", "-q", *AMD64, TRIXIE], timeout=600)
         if p.returncode != 0:
             raise RuntimeError(f"docker pull {TRIXIE.split('@')[0]}: {p.stderr.strip()}")
 
@@ -294,7 +295,7 @@ def scenario(d: Path, cli: Path, name: str, cli_args: list[str], robot_seconds: 
     libdir = (d / "libdir").read_text()
     cname = f"fether-probe-{os.getpid()}-{name}"
     robot = subprocess.Popen(
-        ["docker", "run", "--rm", "--name", cname, "--network", "host", "-v", f"{d}:/m:ro",
+        ["docker", "run", "--rm", *AMD64, "--name", cname, "--network", "host", "-v", f"{d}:/m:ro",
          "-e", f"LD_LIBRARY_PATH=/m/{libdir}", TRIXIE, "/m/probe_robot", str(robot_seconds)],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     # Wait for the server: the probe prints "ready" once the daemon is up.
