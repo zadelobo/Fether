@@ -11,11 +11,12 @@ Setup: the same Pi 5, now on `limelightosr-2027.1.0-beta-release` (271) with the
 - **Connect, enable, drive, disable:** work. Measured speed followed the `drive` pattern up to 0.97 m/s, turning up to 0.23 rad/s, and went to 0 on disable. All 12 CAN devices found, no CAN bus errors.
 - **Inputs:** all 28 steps of `--pattern inputs` (sticks, triggers, 10 buttons, 8 D-pad directions) read correctly through `XboxController(0)`, using a print-only robot program.
 - **Fether killed mid-drive:** daemon watchdog after 125 ms, wheels at 0 within about 0.3 s. Robot code saw `is_enabled()` go false about 0.14 s after the watchdog. On 2027.0 that took 5 s, so the README's "5 s window" looks fixed in 2027.1.
-- **`0xfe` hello:** the daemon logs `Unknown Tag 254` once per connection and carries on. A TCP-only probe got identical messages with and without `0xfe`, alerts (`0x17`-`0x19`) and version info (`0x1c`) included. So 2027.1 does not need it; 2027.0 still does. The official Driver Station's own first message is still not captured.
+- **`0xfe` hello:** the daemon logs `Unknown Tag 254` once per connection and carries on. A TCP-only probe got identical messages with and without `0xfe`, alerts (`0x17`-`0x19`) and version info (`0x1c`) included. So 2027.1 does not need it; 2027.0 still does.
+- **Official Driver Station 2027.1.0-beta, captured on the robot (disabled):** it never sends `0xfe`. On TCP 1740 it opens with `0x12` (joystick descriptors, count 0 with no controller), then `0x1b 02` about 10 ms later and again after 8 s. The robot answered with alerts and version info as usual. Control packets on UDP 1110 still use version byte `0x02` and byte 4 = `0x40`. The Driver Station connects while its startup "press the spacebar" screen is still showing. Capture kept locally: `~/Downloads/fether-2027.1/ds-2027.1.0-connect.pcap`.
 - **Version info (`0x1c`):** arrives on connect. The `ds-version-handling` session reported "Robot Controller limelightosr-2027.1.0-beta-release" and "WPILib 2027.1.0b1 (Python)".
 - **`0x1c` device number:** big endian is confirmed by nonzero values (`00 00 00 0a` with "CANcoder"). The values seen (2-8, 10-13) run one above the matching CAN IDs, so it is not simply the CAN ID.
 - **Tags not in the README:** `0x1d` = `07eb 0001` (looks like 2027 and 1, so perhaps the protocol or image version), `0x1e` (usage reporting, e.g. "Framework" / "TimedRobot"), `0x16` (8-byte alert ids, seen when robot code restarted; perhaps alert removed). Meanings inferred.
-- **Not tested:** the iPhone app, the official Driver Station, autonomous, driving on the floor.
+- **Not tested:** the iPhone app, enabling from the official Driver Station, autonomous, driving on the floor.
 
 **Do not use the web OTA with a stock `.llupdate` on this Pi**, as the flashing item below suggests: it replaces a whole system slot and would drop the Pi 5 and CAN patches. Build the image with `systemcore-rpi5-port` and write the card instead.
 
