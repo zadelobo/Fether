@@ -194,7 +194,7 @@ struct NetworkLine: View {
     private var wrong: Bool { warning != nil }
 
     private var text: String {
-        if let ssid = model.wifi.joining { return "Joining \(ssid)\u{2026}" }
+        if let ssid = model.wifi.joiningNow { return "Joining \(ssid)\u{2026}" }
         if model.wifi.finding { return "Finding Robot\u{2026}" }
         switch model.wifi.reading {
         case .notAsked: return "Show Wi-Fi Name"
@@ -217,7 +217,7 @@ struct NetworkLine: View {
     }
 
     private var accessibilityText: String {
-        if let ssid = model.wifi.joining { return "Joining Wi-Fi \(ssid)" }
+        if let ssid = model.wifi.joiningNow { return "Joining Wi-Fi \(ssid)" }
         if model.wifi.finding { return "Finding a robot's Wi-Fi" }
         switch model.wifi.reading {
         case .notAsked: return "Show Wi-Fi network name"
