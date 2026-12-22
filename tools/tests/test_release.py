@@ -498,6 +498,9 @@ def test_the_inputs():
 def test_the_tools_are_pinned():
     req = (RELEASE / "requirements.txt").read_text().lower()
     assert re.search(r"^pyjwt==[\d.]+ ", req, re.M) and re.search(r"^cryptography==[\d.]+ ", req, re.M) and "--hash=sha256:" in req
+    # Every line is a comment, a pin or a hash. One stray line and pip installs nothing, first noticed in a release.
+    for line in req.splitlines():
+        assert re.fullmatch(r"#.*|[a-z0-9-]+==\d[\d.]*( ;.*)? \\|    --hash=sha256:[0-9a-f]{64}( \\)?|    # via.*|\s*", line), line
     text = (ROOT / ".github/workflows/release.yml").read_text()
     assert "brew install" not in text and text.count("--require-hashes") == 2
     assert re.search(r"VERSION=\d+\.\d+\.\d+ SHA=[0-9a-f]{64}", (RELEASE / "install_xcodegen.sh").read_text())

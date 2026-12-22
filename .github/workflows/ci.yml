@@ -31,6 +31,10 @@ jobs:
       - run: pip install -q -r tools/tests/requirements.txt
       - run: pytest -q tools/tests
       - run: node --test tools/tests/widget.test.mjs
+      - name: What the release installs, on the machine that runs its live job
+        run: |
+          pip install -q --require-hashes -r tools/release/requirements.txt
+          cd tools/release && python3 -c 'import jwt, cryptography, asc'
 
   lint:
     name: Workflow lint
@@ -61,6 +65,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: What the release installs, on the machine that ships
+        run: |
+          pip install -q --require-hashes -r tools/release/requirements.txt
+          cd tools/release && python3 -c 'import jwt, cryptography, asc'
       - name: Tools
         run: |
           # The newest release Xcode on the runner, the same choice the release makes.
