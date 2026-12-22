@@ -22,8 +22,9 @@ Setup: the same Pi 5, now on `limelightosr-2027.1.0-beta-release` (271) with the
 - **Fether 1.1.0 (the PR #25 build) on the iPhone, wheels up, over the robot's Wi-Fi.** Times are from the robot's log:
   - Drive: the user reports the wheels followed the controls, and that haptics, the three-finger gestures, the Log tab and the Compatibility Status link work. Four Teleop runs, the longest 25 s, no dropouts while enabled.
   - Leaving the app while enabled, twice: the robot logged Disabled, and the TCP connection closed about 0.01 s later. After coming back it stayed disabled until Enable was pressed.
-  - Robot code restarted while enabled (`systemctl restart robot`, 13:12:58): disabled as the program disconnected, reconnected 0.1 s later, and the new program started disabled and stayed that way. On 2027.0 the daemon kept Enabled across a restart; the log does not show whether the 2027.1 daemon or Fether cleared it here.
-  - Not confirmed: a controller plugged in mid-drive, what the phone showed during the restart, driving on the floor.
+  - Robot code restarted while enabled (`systemctl restart robot`, 13:12:58): disabled as the program disconnected, reconnected 0.1 s later, and the new program started disabled and stayed that way. On 2027.0 the daemon kept Enabled across a restart; after this restart the phone's packets carried "disabled", so Fether had cleared it too.
+  - That restart found a bug: the screen stayed on "Enabling" although the phone was sending "disabled". Fixed in `a46e7c9` and retested the same day (restart at 13:17:01): the user reports the screen went to Disabled by itself, the Log tab said "Robot code stopped: disabled", and enabling and driving worked again.
+  - Not confirmed: a controller plugged in mid-drive, driving on the floor.
 - **CAN HAT:** the `mcp251xfd` driver logged a few "CRC read error ... retrying" lines on both channels in about 100 minutes. No CAN bus errors or dropped frames. Watch whether they get more frequent.
 - **Not tested:** a controller on the official Driver Station, autonomous from Fether, driving on the floor.
 
