@@ -458,6 +458,9 @@ final class AppModel {
         s.onStateChange = { [weak self] state in
             Task { @MainActor in self?.apply(state) }
         }
+        s.onForcedDisable = { [weak self] in
+            Task { @MainActor in self?.robotCodeStopped() }
+        }
         // Replies arrive at 50 Hz; hop to the main actor only when what is shown changes.
         let shown = StatusFilter()
         s.onStatus = { [weak self] status in
@@ -475,6 +478,15 @@ final class AppModel {
             Task { @MainActor in self?.log.appendRobot(level, text) }
         }
         return s
+    }
+
+    /// The session has already disabled. Drop the request here too, or the UI waits on "Enabling"
+    /// for a robot that was never asked again. Pushing it also cancels an Enable that raced this.
+    private func robotCodeStopped() {
+        if enabled { enabled = false; disableHaptic() }
+        enableProgress = nil
+        pushControl()
+        logApp(.warn, "Robot code stopped: disabled")
     }
 
     private func rebuildSession() {

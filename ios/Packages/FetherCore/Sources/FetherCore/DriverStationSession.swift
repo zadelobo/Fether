@@ -35,6 +35,10 @@ public final class DriverStationSession: @unchecked Sendable {
 
     /// Called on `queue`.
     public var onStateChange: (@Sendable (ConnectionState) -> Void)?
+    /// The session turned Enabled off by itself while staying connected (robot code stopped), so
+    /// whoever shows the request must drop it too. Called on `queue`; not called for connection
+    /// changes, which `onStateChange` reports.
+    public var onForcedDisable: (@Sendable () -> Void)?
     /// Every robot reply; called on `queue`.
     public var onStatus: (@Sendable (DSStatus) -> Void)?
     /// New robot console lines (prints, warnings, errors, alerts), once each; called on `queue`.
@@ -198,6 +202,7 @@ public final class DriverStationSession: @unchecked Sendable {
             control.disable()
             latch.arm()
             onLog?("robot code stopped: disabled")
+            onForcedDisable?()
         }
         let next = ConnectionState.connected(rttMillis: rttMillis)
         if next != state { setState(next) }
