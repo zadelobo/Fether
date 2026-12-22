@@ -19,6 +19,11 @@ Setup: the same Pi 5, now on `limelightosr-2027.1.0-beta-release` (271) with the
 - **Official Driver Station 2027.1.0-beta, enabled (wheels up, no controller, run by Claude):** Teleop 3.5 s, Autonomous 4.3 s and Utility 19 s each enabled and disabled cleanly. Autonomous drove about 1.0 m/s; the Utility spin test passed all 8 motors. In the control packets, byte 3 was `0x06` / `0x05` / `0x07` when enabled in Teleop / Autonomous / Utility (`0x04` = enabled, low bits = mode), byte 4 stayed `0x40`, and byte 15 repeated the mode (2 / 1 / 3), except for a brief 0 right after the Driver Station started. After Autonomous was disabled, the Driver Station went back to Teleop by itself.
 - **Battery:** the official Driver Station showed 0.00 V throughout, while tag `0x35` carried about 12.1 V and the motor controllers measured about 12.65 V. So `0x35` tracks the battery roughly on this Pi, but the official Driver Station does not display it. Not explained.
 - **iPhone app:** the user drove the robot with it on 2027.1 and reported that it works. The phone had the `ds-version-handling` build installed that day. Not reported either way: wheels up or on the floor, the version rows, the Log tab, the three-finger gestures, and disabling when robot code stops. The robot's log agrees: one connection over the robot's Wi-Fi (12:37:15 to 12:39:03), enabled in Teleop for 57 s without a dropout, the A button read twice, then a clean disable. `Unknown Tag 254` was logged once and changed nothing.
+- **Fether 1.1.0 (the PR #25 build) on the iPhone, wheels up, over the robot's Wi-Fi.** Times are from the robot's log:
+  - Drive: the user reports the wheels followed the controls, and that haptics, the three-finger gestures, the Log tab and the Compatibility Status link work. Four Teleop runs, the longest 25 s, no dropouts while enabled.
+  - Leaving the app while enabled, twice: the robot logged Disabled, and the TCP connection closed about 0.01 s later. After coming back it stayed disabled until Enable was pressed.
+  - Robot code restarted while enabled (`systemctl restart robot`, 13:12:58): disabled as the program disconnected, reconnected 0.1 s later, and the new program started disabled and stayed that way. On 2027.0 the daemon kept Enabled across a restart; the log does not show whether the 2027.1 daemon or Fether cleared it here.
+  - Not confirmed: a controller plugged in mid-drive, what the phone showed during the restart, driving on the floor.
 - **CAN HAT:** the `mcp251xfd` driver logged a few "CRC read error ... retrying" lines on both channels in about 100 minutes. No CAN bus errors or dropped frames. Watch whether they get more frequent.
 - **Not tested:** a controller on the official Driver Station, autonomous from Fether, driving on the floor.
 
@@ -56,9 +61,9 @@ Needs a Systemcore on a 2027.1 image (`limelightosr-2027.1.0-beta-release-271`),
 
 **Branch:** `main` (shipped code).
 
-- [ ] **Backgrounding while enabled.** Enable, then leave the app (home, call, Control Center). Expect one disabled packet, then silence, and the robot disabled. Measure how fast the motors stop.
+- [x] **Backgrounding while enabled.** Enable, then leave the app (home, call, Control Center). Expect one disabled packet, then silence, and the robot disabled. Measure how fast the motors stop.
 - [ ] **A controller plugged in mid-drive.** The neutral latch should hold output at zero until the sticks are neutral once.
-- [ ] **Haptics** on enable, disable and button presses.
+- [x] **Haptics** on enable, disable and button presses.
 - [ ] **Rejoining the robot's Wi-Fi with a password** (branch `about-protocol-versions`, PR #25). Drive once on the robot's network, switch the phone to another, tap the amber Wi-Fi line and the join button. Expect the password sheet the first time only. Also try a wrong password (expect "Couldn't Join" with **Enter Password Again**), Cancel, and an open network with the password left blank.
 - [ ] **Driving on the floor,** not just wheels up.
 - [ ] **An official (non-Pi) Systemcore.** Everything so far is the community Pi 5 image.
