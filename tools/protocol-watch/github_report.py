@@ -267,8 +267,12 @@ def why_text(final: dict, pr: dict | None, left: list[dict], pr_status) -> str:
     elif not notes:
         why = ("The Claude Code step ran but left no attempt notes, so no fix was attempted. The action skips itself "
                "when the workflow file differs from the one on the default branch; see the workflow run's annotations.")
+    elif os.environ.get("ATTEMPT_PATCH") == "no":
+        why = ("Claude Code left notes but no change was saved, so there was nothing to grade and no PR was opened. "
+               "Any result in its notes is its own and was not checked.")
     else:
-        why = "Claude Code attempted a fix, but no attempt passed the tests and the check, so no PR was opened."
+        why = ("Claude Code wrote a patch, but the job that grades it did not finish, so no PR was opened. See the "
+               "workflow run log.")
     if notes:
         why += "\n\n<details><summary>What was attempted</summary>\n\n" + defang(notes[:6000]) + "\n\n</details>"
     return why
@@ -607,6 +611,17 @@ How to work:
     return 0
 
 
+def denials(args) -> int:
+    """Prints the tool calls Claude Code was refused, one per line, for the workflow run log."""
+    messages = json.load(open(args.execution))
+    refused = [d for m in messages if isinstance(m, dict) for d in m.get("permission_denials") or []]
+    print(f"{len(refused)} tool call(s) refused")
+    for d in refused:
+        # As JSON, so a newline in a command cannot start a workflow command.
+        print(f"- {json.dumps(d.get('tool_name'))}: {json.dumps(d.get('tool_input'))[:300]}")
+    return 0
+
+
 def grade(args) -> int:
     left = problems(json.load(open(args.status))) if os.path.exists(args.status) else None
     if left is None or left:
@@ -725,6 +740,8 @@ def main(argv: list[str] | None = None) -> int:
     fp.add_argument("--issues")
     fp.add_argument("--base", required=True, help="the commit of main the agent starts from")
     fp.add_argument("--out", required=True)
+    d = sub.add_parser("denials")
+    d.add_argument("--execution", required=True)
     g = sub.add_parser("grade")
     g.add_argument("--status", required=True)
     g.add_argument("--notes", required=True)
@@ -736,7 +753,7 @@ def main(argv: list[str] | None = None) -> int:
     o.add_argument("--ci", choices=("auto", "manual"), required=True)
     args = ap.parse_args(argv)
     return {"report": report, "no-report": no_report, "find-pr": find_pr, "test": test, "should-attempt": should_attempt,
-            "fix-prompt": fix_prompt, "grade": grade, "open-pr": open_pr}[args.cmd](args)
+            "fix-prompt": fix_prompt, "denials": denials, "grade": grade, "open-pr": open_pr}[args.cmd](args)
 
 
 if __name__ == "__main__":
