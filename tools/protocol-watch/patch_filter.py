@@ -25,7 +25,8 @@ import trust  # noqa: E402
 ALLOWED_DIRS = ("ios/", "tools/protocol-watch/")
 ALLOWED_FILES = ("README.md",)
 # What the check compares against. Changing one of these makes a finding disappear without fixing anything.
-FORBIDDEN = {"tools/protocol-watch/expected_trace.json": "it is re-recorded only after a hardware test"}
+FORBIDDEN = {"tools/protocol-watch/expected_trace.json": "it is re-recorded only after a hardware test",
+             "tools/protocol-watch/expected_diffs.json": "a person adds an expected difference, after confirming it on a robot"}
 REGULAR = {"100644", "100755"}
 NONE = "000000"
 MAX_BYTES = 1_000_000

@@ -1,5 +1,5 @@
 {
-  "note": "robot_tested: the versions Fether was driven and its Driver Station protocol decoded against on a robot on 2026-12-10 (README: Driver Station protocol). Only a reviewed commit changes it, after a hardware test. The robot was a community Pi 5 on the beta track, so no alpha-hardware image is listed. mrclib is the build published closest after DS alpha-8 (2026-09-17); the Systemcore beta15 image carried an mrccomm from that period. That pairing is inferred. WPILib is v2027.0.0-alpha-7, the newest published before the beta15 image (2026-09-29). simulated: where the simulated versions start when no published status carries them; a green run moves them on in the status, never here.",
+  "note": "robot_tested: the versions Fether was driven and its Driver Station protocol decoded against on a robot on 2026-12-10 (README: Driver Station protocol). Only a reviewed commit changes it, after a hardware test. The robot was a community Pi 5 on the beta track, so no alpha-hardware image is listed. mrclib is the build published closest after DS alpha-8 (2026-09-17); the Systemcore beta15 image carried an mrccomm from that period. That pairing is inferred. WPILib is v2027.0.0-alpha-7, the newest published before the beta15 image (2026-09-29). simulated: where the simulated versions start when no published status carries them; a green run moves them on in the status, never here. supported_mrclib: the versions teams may still run; every check and every fix must pass on each of them and on the newest release.",
   "robot_tested": {
     "ds": "v2027.0.0-alpha-8",
     "systemcore_beta": "limelightosr-2027.0.0-beta15-220",
@@ -12,5 +12,9 @@
     "systemcore_alpha": "limelightosr-2027.0.0-alpha15-390",
     "mrclib": "2027.1.0-alpha-1-119-gc10fca9",
     "wpilib": "v2027.0.0-alpha-7"
-  }
+  },
+  "supported_mrclib": [
+    "2027.1.0-alpha-1-119-gc10fca9",
+    "2027.1.3"
+  ]
 }
