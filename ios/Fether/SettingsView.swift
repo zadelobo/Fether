@@ -1,3 +1,4 @@
+import FetherCore
 import SwiftUI
 
 struct SettingsTab: View {
@@ -143,20 +144,21 @@ struct SettingsTab: View {
                         Rule()
                         ReadoutRow(label: "Protocol") { value("FRC Driver Station 2027") }
                         Rule()
+                        ReadoutRow(label: "Driver Station") { value(TestedVersions.driverStation) }
+                        Rule()
+                        ReadoutRow(label: "Systemcore") { value(TestedVersions.systemcore) }
+                        Rule()
+                        ReadoutRow(label: "WPILib") { value(TestedVersions.wpilib) }
+                        Rule()
                         ReadoutRow(label: "Ports") { value("UDP 1110 · TCP 1740") }
+                        Rule()
+                        linkRow("Compatibility Status", to: Self.compatibilityStatus)
                         Rule()
                         InkToggle(title: "Count My Team", isOn: $model.countTeam)
                         Rule()
-                        Link(destination: Self.privacyPolicy) {
-                            ReadoutRow(label: "Privacy Policy") {
-                                Image(systemName: "arrow.up.right")
-                                    .font(.system(.footnote, weight: .bold))
-                                    .foregroundStyle(Theme.porcelain)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+                        linkRow("Privacy Policy", to: Self.privacyPolicy)
                     }
+                    note("The Driver Station, Systemcore and WPILib versions are the ones Fether was tested with on a robot. Compatibility Status covers newer releases.")
                     note("Count My Team sends your program and team number once, so the developer can count how many teams use Fether. Nothing else is collected.")
                 }
             }
@@ -198,6 +200,18 @@ struct SettingsTab: View {
         Text(text).font(.fetherData).foregroundStyle(Theme.porcelain)
     }
 
+    private func linkRow(_ label: String, to url: URL) -> some View {
+        Link(destination: url) {
+            ReadoutRow(label: label) {
+                Image(systemName: "arrow.up.right")
+                    .font(.system(.footnote, weight: .bold))
+                    .foregroundStyle(Theme.porcelain)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     private func note(_ text: String) -> some View {
         Text(text)
             .font(.fetherLabel)
@@ -208,6 +222,9 @@ struct SettingsTab: View {
 
     /// Served by the adoption counter worker (worker/index.js); the same URL goes in App Store Connect.
     static let privacyPolicy = URL(string: "https://fether.zadelobo.com/privacy")!
+
+    /// Published daily by the protocol watch (tools/protocol-watch).
+    static let compatibilityStatus = URL(string: "https://fether.zadelobo.com/status")!
 
     private var appVersion: String {
         let info = Bundle.main.infoDictionary
