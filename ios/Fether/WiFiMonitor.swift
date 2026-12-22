@@ -1,4 +1,5 @@
 import CoreLocation
+import FetherCore
 import NetworkExtension
 import UIKit
 
@@ -29,6 +30,8 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
     var busy: Bool { finding || joining != nil }
     /// Why the last join ended with the phone on none of the networks tried; cleared once shown.
     var joinFailure: Warning?
+    /// Puts a line in the Log tab. Never given a password.
+    @ObservationIgnored var log: (LogLevel, String) -> Void = { _, _ in }
     /// What the driver is being asked for, while the sheet is up.
     var passwordRequest: PasswordRequest?
 
@@ -208,6 +211,7 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
         }
         let manager = NEHotspotConfigurationManager.shared
         var reason: String?
+        var denied = false
         for ssid in candidates {
             joining = ssid
             let saved = askAgain ? nil : WiFiPasswords.password(for: ssid)
@@ -217,17 +221,14 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
                 if entered == nil { return }
             }
             let password = saved ?? entered ?? ""
-            let config = password.isEmpty
-                ? NEHotspotConfiguration(ssid: ssid)
-                : NEHotspotConfiguration(ssid: ssid, passphrase: password, isWEP: false)
-            config.joinOnce = false // a join-once network drops when Fether goes to the background
             do {
-                try await manager.apply(config)
+                try await configure(ssid, password: password)
             } catch {
                 let code = (error as NSError).code
                 if code == NEHotspotConfigurationError.userDenied.rawValue { return }
                 if code != NEHotspotConfigurationError.alreadyAssociated.rawValue {
                     reason = error.localizedDescription
+                    denied = code == NEHotspotConfigurationError.systemDenied.rawValue
                     manager.removeConfiguration(forSSID: ssid)
                     continue
                 }
@@ -243,8 +244,42 @@ final class WiFiMonitor: NSObject, CLLocationManagerDelegate {
         var message = "Couldn't join \(names). Check that Wi-Fi is on, the robot is powered and in range, "
             + "and the password is right."
         if let reason { message += " iOS said: \(reason)" }
+        if denied { message += " Join it in iOS Settings > Wi-Fi instead." }
         joinFailure = Warning(title: "Couldn't Join", message: message, fix: .enterPassword(candidates[0]),
                               otherFix: .find(search))
+    }
+
+    /// Asks iOS for one network, the usual way first because that join lasts. iOS can deny it for a robot
+    /// picked in Apple's picker; those have their own call, whose join ends once Fether is in the background.
+    private func configure(_ ssid: String, password: String) async throws {
+        let manager = NEHotspotConfigurationManager.shared
+        let config = password.isEmpty
+            ? NEHotspotConfiguration(ssid: ssid)
+            : NEHotspotConfiguration(ssid: ssid, passphrase: password, isWEP: false)
+        config.joinOnce = false // a join-once network drops when Fether goes to the background
+        do {
+            try await manager.apply(config)
+        } catch {
+            log(.warn, Self.describe(error, joining: ssid, by: "configuration"))
+            guard #available(iOS 18.0, *),
+                  (error as NSError).code == NEHotspotConfigurationError.systemDenied.rawValue,
+                  let robot = await RobotPicker.shared.accessory(for: ssid) else { throw error }
+            do {
+                if password.isEmpty {
+                    try await manager.joinAccessoryHotspotWithoutSecurity(robot)
+                } else {
+                    try await manager.joinAccessoryHotspot(robot, passphrase: password)
+                }
+                log(.info, "Wi-Fi: iOS accepted \(ssid) as a picked accessory")
+            } catch {
+                log(.warn, Self.describe(error, joining: ssid, by: "accessory"))
+                throw error
+            }
+        }
+    }
+
+    private static func describe(_ error: Error, joining ssid: String, by way: String) -> String {
+        "Wi-Fi: joining \(ssid) by \(way) failed: \(error.localizedDescription) (code \((error as NSError).code))"
     }
 
     /// iOS can report a join as done without the phone joining, so read the network back to be sure.
