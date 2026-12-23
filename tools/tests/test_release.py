@@ -306,6 +306,18 @@ def test_plan_a_first_run(asc, apple, capsys):
     assert plan(asc, capsys) == ("1.0.5", "58.1", "yes")
 
 
+@pytest.mark.parametrize("shipped,app_version,want", [
+    ("1.0.0", "1.1.0", "1.1.0"),  # a person started a new minor version
+    ("1.0.0", "1.0.0", "1.0.1"),
+    ("1.1.0", "1.1.0", "1.1.1"),  # it shipped: patches follow it
+    ("1.2.0", "1.1.0", "1.2.1")])
+def test_plan_takes_a_newer_version_from_the_app(asc, apple, capsys, shipped, app_version, want):
+    apple.version(shipped, "READY_FOR_DISTRIBUTION")
+    capsys.readouterr()
+    asc.main(["plan", "--tag", "v1.0.0", "--app-version", app_version, "--new-build", "58.1"])
+    assert f"version={want}\n" in capsys.readouterr().out
+
+
 def test_plan_does_not_use_up_a_number_that_never_shipped(asc, apple, capsys):
     apple.version("1.0.1", "PREPARE_FOR_SUBMISSION")
     assert plan(asc, capsys)[0] == "1.0.1"

@@ -209,6 +209,9 @@ final class DriverStationSessionTests: XCTestCase {
         let robot = FakeRobot(); defer { robot.close() }
         let rec = Recorder()
         let s = makeSession(robot, rec)
+        let told = expectation(description: "told about the forced disable, once")
+        told.assertForOverFulfill = true
+        s.onForcedDisable = { told.fulfill() }
         s.start()
         wait("connected") { rec.connected }
         s.control.set(ControlState(mode: .teleop, enabled: true))
@@ -216,6 +219,7 @@ final class DriverStationSessionTests: XCTestCase {
         robot.setCodeRunning(false)
         wait("disabled on the wire") { !(robot.packets.last.map(enabledBit) ?? true) }
         XCTAssertFalse(s.control.current.enabled)
+        wait(for: [told], timeout: 2)
         robot.setCodeRunning(true)
         Thread.sleep(forTimeInterval: 0.2)
         XCTAssertFalse(robot.packets.suffix(5).contains(where: enabledBit), "stays disabled for the new program")

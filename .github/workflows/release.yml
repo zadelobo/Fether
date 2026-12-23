@@ -139,7 +139,9 @@ jobs:
           STEP: ${{ steps.before.outputs.step }}
         run: |
           TAG=$(git tag -l 'v*' --sort=-v:refname | head -1)
-          python3 tools/release/asc.py plan --tag "$TAG" --new-build "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" \
+          APP_VERSION=$(sed -nE 's/^ *MARKETING_VERSION: "([0-9.]+)"$/\1/p' ios/project.yml)
+          [ -n "$APP_VERSION" ] || { echo "::error::No MARKETING_VERSION in ios/project.yml"; exit 1; }
+          python3 tools/release/asc.py plan --tag "$TAG" --app-version "$APP_VERSION" --new-build "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" \
             --recorded-version "$VERSION" --recorded-build "$BUILD" --recorded-step "$STEP" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
 
       - name: Record the version
