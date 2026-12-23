@@ -4,6 +4,8 @@
 # - gate: on every push to main. A merged protocol-watch/fix-* PR that changes the app goes on to the release, if the
 #   owner labelled it robot-tested after its last commit. One without an app change closes its issues. Anything else
 #   does nothing. A full release run by hand passes the same gate, for everything since the last release.
+# - notes: Claude writes What's New for the App Store (tools/release/WHATS_NEW.md). The run's summary shows it before
+#   you approve.
 # - release: waits for your approval (the app-store environment), then: version, archive, export and upload, submit
 #   for review, and only then the tag, the GitHub release and the awaiting-release labels. Each finished step is
 #   recorded as a commit status, so "Re-run failed jobs" picks up where it stopped, with the same version.
@@ -86,8 +88,48 @@ jobs:
           ISSUES: ${{ steps.push.outputs.issues }}
         run: python3 tools/release/issues.py resolve --pr "$PR" --issues "$ISSUES"
 
-  release:
+  notes:
     needs: gate
+    if: needs.gate.outputs.release == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      text: ${{ steps.text.outputs.text }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: What changed in the app
+        run: python3 tools/release/issues.py notes-input --sha "$GITHUB_SHA" --out .release-notes
+      - name: Claude writes What's New
+        id: claude
+        continue-on-error: true # without a Claude secret too: the next step then takes the fixed line
+        timeout-minutes: 10
+        # The base action: the full one refuses push events, which start a release. It gets no GitHub token.
+        uses: anthropics/claude-code-action/base-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt_file: tools/release/WHATS_NEW.md
+          claude_args: |
+            --max-turns 40
+            --tools "Read,Glob,Grep"
+            --allowedTools "Read,Glob,Grep"
+            --json-schema '{"type":"object","additionalProperties":false,"required":["sections"],"properties":{"sections":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["title","items"],"properties":{"title":{"type":"string"},"items":{"type":"array","items":{"type":"string"}}}}}}}'
+      - name: Check it and show it for approval
+        id: text
+        env:
+          NOTES: ${{ steps.claude.outputs.structured_output }}
+        run: |
+          python3 tools/release/issues.py notes --out "$RUNNER_TEMP/whats-new.txt"
+          END="end-$(openssl rand -hex 16)"
+          { echo "text<<$END"; cat "$RUNNER_TEMP/whats-new.txt"; echo "$END"; } >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: [gate, notes]
     if: needs.gate.outputs.release == 'yes'
     runs-on: macos-15
     environment: app-store
@@ -153,7 +195,7 @@ jobs:
         run: python3 tools/release/issues.py record --sha "$GITHUB_SHA" --version "$VERSION" --build "$BUILD" --step versioned
 
       - name: What this ships
-        run: python3 tools/release/issues.py changes --sha "$GITHUB_SHA" --body "$RUNNER_TEMP/changes.md" --whats-new "$RUNNER_TEMP/whats-new.txt"
+        run: python3 tools/release/issues.py changes --sha "$GITHUB_SHA" --body "$RUNNER_TEMP/changes.md"
 
       - name: Archive
         if: steps.v.outputs.upload == 'yes'
@@ -214,7 +256,10 @@ jobs:
           VERSION: ${{ steps.v.outputs.version }}
           BUILD: ${{ steps.v.outputs.build }}
           PHASED: ${{ github.event_name != 'workflow_dispatch' || inputs.phased }}
+          WHATS_NEW: ${{ needs.notes.outputs.text }}
         run: |
+          [ -n "$WHATS_NEW" ] || { echo "::error::No What's New from the notes job"; exit 1; }
+          printf '%s\n' "$WHATS_NEW" > "$RUNNER_TEMP/whats-new.txt"
           python3 tools/release/asc.py submit --version "$VERSION" --build "$BUILD" --phased "$PHASED" \
             --notes-file "$RUNNER_TEMP/whats-new.txt"
           echo "Submitted Fether $VERSION for review${PR:+ (fix PR #$PR)}" >> "$GITHUB_STEP_SUMMARY"

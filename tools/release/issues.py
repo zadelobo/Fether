@@ -12,9 +12,12 @@ the GitHub release, and the protocol-watch issues that stay open until the fix i
   record --sha SHA --version V --build B --step STEP [--done]
                        Records a finished step as a commit status (../protocol-watch/trust.py)
   fail --sha SHA       Records that the release stopped, after the last recorded step
-  changes --sha SHA --body FILE --whats-new FILE
-                       Every commit since the previous release: a list for the GitHub release and the job summary,
-                       and What's New for the App Store
+  changes --sha SHA --body FILE
+                       Every commit since the previous release: a list for the GitHub release and the job summary
+  notes-input --sha SHA --out DIR
+                       What Claude reads to write What's New (WHATS_NEW.md): commits.md and app.diff
+  notes --out FILE     What's New for the App Store, from Claude's answer in $NOTES. Checks it, lays it out as plain
+                       text and shows it in the job summary. Falls back to a fixed line
   publish --version V --sha SHA [--pr N --issues "12 14"] --changes FILE [--override-reason TEXT]
                        Tags the commit and publishes the GitHub release. Does nothing if it exists (a re-run)
   hold --pr N --issues "12 14" --version 1.0.1
@@ -256,22 +259,66 @@ def files_of(sha):
     return git("diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-m", "--first-parent", sha).splitlines()
 
 
-def whats_new(subjects):
-    """What's New from the subjects of the commits that change the app. Falls back to the fixed line."""
-    lines = []
-    for s in subjects:
-        if s.startswith("Merge "):
-            continue
-        s = re.sub(r"\s*\(#\d+\)$", "", s)
-        s = re.sub(r"^(protocol watch|ios|app)\s*:\s*", "", s, flags=re.I)
-        # App Store Connect refuses angle brackets and emoji.
-        s = "".join(c for c in s if c.isprintable() and ord(c) < 0x2190 and c not in "<>")
-        s = " ".join(s.split())[:200]
-        if s and s not in lines:
-            lines.append(s[0].upper() + s[1:])
-    if not lines:
-        return WHATS_NEW
-    return (WHATS_NEW + "\n\n" + "\n".join(f"- {l}" for l in lines[:10]))[:4000]
+def notes_input(args):
+    """What Claude reads to write What's New: the net change to the app, and the messages of the commits behind it."""
+    tag = previous_tag(args.sha)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    app = [sha for sha, _ in commits_since(tag, args.sha) if trust.changes_app(files_of(sha))]
+    messages = [git("show", "-s", "--format=%s%n%n%b", sha) for sha in app]
+    (out / "commits.md").write_text("\n\n---\n\n".join(messages) + "\n")
+    base = tag or git("hash-object", "-t", "tree", "/dev/null")
+    (out / "app.diff").write_text(git("diff", "--no-ext-diff", "--no-textconv", base, args.sha, "--", "ios",
+                                      ":(exclude,glob)ios/**/Tests/**") + "\n")
+    print(f"{len(app)} commits change the app since {tag or 'the start'}")
+
+
+def plain(text):
+    """One line of plain text. App Store Connect refuses angle brackets and emoji, and shows Markdown as typed."""
+    text = "".join(c if c.isprintable() else " " for c in str(text))
+    text = re.sub(r"\s+>\s+", ", ", text)  # a menu path: Settings > About
+    text = "".join(c for c in text if ord(c) < 0x2190 and c not in "<>`*")
+    return " ".join(text.split()).lstrip("-# ").strip()
+
+
+def render_notes(raw):
+    """What's New from Claude's structured answer. Raises ValueError when it is not fit to publish."""
+    data = json.loads(raw)
+    sections = data.get("sections") if isinstance(data, dict) else None
+    if not isinstance(sections, list) or not 1 <= len(sections) <= 4:
+        raise ValueError("it needs one to four sections")
+    blocks = []
+    for section in sections:
+        if not isinstance(section, dict) or not isinstance(section.get("items"), list):
+            raise ValueError("a section is not a title with a list of items")
+        title, items = plain(section.get("title", "")), [plain(i) for i in section["items"]]
+        if not title or not items or not all(items):
+            raise ValueError("a title or an item is empty")
+        if len(title) > 70 or len(items) > 6 or max(map(len, items)) > 250:
+            raise ValueError("a title, an item or a list is too long")
+        blocks.append("\n".join([title, *(f"- {i}" for i in items)]))
+    text = "\n\n".join(blocks)
+    if len(text) > 4000:
+        raise ValueError("it is longer than the App Store allows")
+    internal = re.search(r"https?://|www\.|#\d|\bclaude\b|\bpull request\b|\bprotocol watch\b", text, re.I)
+    if internal:
+        raise ValueError(f"it mentions {internal[0]!r}")
+    return text
+
+
+def notes(args):
+    """Never fails the release: without a usable text it takes the fixed line, and says so where you approve."""
+    try:
+        text, problem = render_notes(os.environ.get("NOTES", "")), ""
+    except ValueError as e:  # JSONDecodeError is one
+        text, problem = WHATS_NEW, " ".join(str(e).split())
+    Path(args.out).write_text(text + "\n")
+    head = "### What's New on the App Store\n\nRead this before you approve. It is published as shown.\n\n"
+    if problem:
+        print(f"::warning::Claude wrote no usable What's New ({problem}). The fixed line is used")
+        head += ("**Claude wrote no usable text, so this is the fixed line.** For another try, reject the approval and "
+                 "re-run the job `notes`.\n\n")
+    summary(f"{head}```text\n{text}\n```")
 
 
 def changes(args):
@@ -283,8 +330,6 @@ def changes(args):
     text = "\n".join(lines)
     with open(args.body, "w") as f:
         f.write(text[:60000] + "\n")
-    with open(args.whats_new, "w") as f:
-        f.write(whats_new([subject for sha, subject in rows if sha in app]))
     summary("### What this release ships\n\n" + text[:60000])
 
 
@@ -453,7 +498,9 @@ def main(argv=None):
     cmd("state", "sha")
     cmd("record", "sha", "version", "build", "step").add_argument("--done", action="store_true")
     cmd("fail", "sha")
-    cmd("changes", "sha", "body", "whats-new")
+    cmd("changes", "sha", "body")
+    cmd("notes-input", "sha", "out")
+    cmd("notes", "out")
     cmd("publish", "version", "sha", "changes", pr="", issues="", override_reason="")
     cmd("hold", "pr", "version", issues="")
     cmd("resolve", "pr", issues="")
@@ -461,6 +508,7 @@ def main(argv=None):
     cmd("live", "version", review_version="", review_state="")
     a = p.parse_args(argv)
     return {"gate": gate, "gate-manual": gate_manual, "state": state, "record": record, "fail": fail, "changes": changes,
+            "notes-input": notes_input, "notes": notes,
             "publish": publish, "hold": hold, "resolve": resolve, "pending": pending, "live": live}[a.cmd](a) or 0
 
 
