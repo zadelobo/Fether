@@ -406,6 +406,9 @@ def app_store() -> dict:
             continue
         want = trust.markers(thread_text(it), "release:awaiting", r"[0-9.]+")
         said_rejected += trust.markers(thread_text(it), "release:rejected", r"[0-9.]+")
+        # Live already: only release.yml still has to close it, which must not hold the color back.
+        if want and is_live(max(want, key=vtuple)):
+            continue
         out["awaiting"].append({"number": it["number"], "url": it["html_url"], "title": it["title"],
                                 "version": max(want, key=vtuple) if want else None})
     newest = out["release"]

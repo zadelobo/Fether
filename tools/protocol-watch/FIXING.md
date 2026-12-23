@@ -15,7 +15,7 @@ The first that applies, from the top:
 | yellow | A minor change, confirmed by the check: a fix PR is open, the check on its branch finds nothing left to fix, and it needs no physical robot test. Merge it |
 | unknown (gray) | The check itself could not run and found nothing else, for example in a Docker or network outage. It says nothing about Fether. The headline is "The check could not run" |
 | attention (teal) | The check finds nothing to fix, but App Review rejected the merged fix, or its release failed or was refused (`app_store.problem` in the status says which). It needs you |
-| blue | The check finds nothing to fix, but a merged fix is not in the App Store build yet: it is waiting for your approval, App Review or release (`.github/workflows/release.yml`) |
+| blue | The check finds nothing to fix, but a merged fix is not in the App Store build yet: it is waiting for your approval, App Review or release (`.github/workflows/release.yml`). An issue still open for a version that is live does not count |
 | green | Up to date: Fether works with the current versions in simulation, and the App Store has every fix |
 
 A fix PR that changes anything under `tools/` or `.github/` is never yellow or orange, whatever the check says: a change to the judge cannot vouch for itself.
