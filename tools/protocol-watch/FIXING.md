@@ -72,6 +72,17 @@ For each finding at level `break`, `change` or `error`, find the cause and make 
 
 A fix counts as passing when `swift test` in `ios/Packages/FetherCore` passes and `main`'s `check.py --daily`, run on the fix, finds nothing at level `break`, `change` or `error` on any supported version. A docs-only change cannot clear a finding, so it never counts as a fix on its own.
 
+## Answer on the issue
+
+When an attempt gets stuck on a decision, answer on the issue: comment `/fix` and what you decided, such as `/fix Drop the hello. Fether no longer supports 2027.0.` It starts another run at once (`.github/workflows/fix-command.yml`, which reacts with 👀).
+
+- Only comments by `zadelobo` count, on an open issue labelled `protocol-watch`, and only when `/fix` comes first. Not on the PR
+- Claude Code gets every `/fix` comment of the open issues as instructions, oldest first, also in later runs. The newest wins. `/fix` alone means try again
+- They win over this file and the README on questions such as which versions to support. They never lift the hard limits below
+- With a fix PR open, the attempt starts from its code and is added to it as a commit, **also when it fails the check**: the top of the PR says so, with the label `fix-failing`. A new commit means a new robot test. Without one, only a patch that passes opens a PR
+- Some patches do not go on the open PR: one that breaks the file rules goes nowhere, and one that changes the checker gets a PR of its own. So does one that cannot be pushed there, because someone else pushed first, or `main` changed a workflow since
+- The run answers on the issue: what was added, or why nothing was. A comment that arrives during a run waits for the next one
+
 ## Hard limits
 
 These hold even while attempting a fix, because without them a check could pass by cheating or a robot could move unsafely:
@@ -90,7 +101,7 @@ The workflow enforces the file rules: `patch_filter.py` refuses the whole patch 
 - The agent commits locally and leaves the patch and `attempt.md`: for each finding, what it tried, the evidence, what is inferred rather than proven, the result of the tests and the check, and what still needs a robot test
 - The `validate` job applies the patch to `main` on a fresh machine and grades it with `main`'s checker, trace, baseline and probe. The agent's own copies of those are never used to judge it
 - Changes it left uncommitted are saved too, under `ios/`, `README.md` and `tools/protocol-watch/` only. The `fix` job's log lists the tool calls it was refused
-- If it clears the check, the `open-pr` job commits the same tree to `protocol-watch/fix-YYYYMMDD-<run>` and opens a **draft** PR into `main`. A patch that changes the checker is opened too, marked for review by a person, since only a person can judge it
+- If it clears the check, or continues an open fix PR (see above), the `open-pr` job commits the same tree to `protocol-watch/fix-YYYYMMDD-<run>` and opens a **draft** PR into `main`. A patch that changes the checker is opened too, marked for review by a person, since only a person can judge it
 - The body has the `report_md` block, the findings, the grade, `Refs #N` for each finding's issue, and the agent's notes
 - The label `needs-robot-test` is added when the patch changes the app. The workflow treats every change under `ios/` as needing a robot test, label or not. Add the label yourself when a change elsewhere is inferred rather than proven
 - With the fix PR bot set up (see the README), CI and the Claude review start on the PR by themselves. Without it the body says that they must be started by hand

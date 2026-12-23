@@ -17,6 +17,7 @@ PERMISSIONS = {
         "open-pr": {"contents": "write", "pull-requests": "write"}, "grade-pr": READ,
         "report": {**READ, "issues": "write", "pull-requests": "write"}, "publish": {"id-token": "write"},
         "self-test": {"contents": "write", "issues": "write", "pull-requests": "write"}},
+    "fix-command": {"start": {"actions": "write", "issues": "write"}},
     "ci": {"tools": READ, "lint": READ, "swift-test": READ, "app-build": READ},
     # These two exchange the token for the Claude App's, which is how they comment. The site's Worker refuses it.
     "claude": {"claude": {**READ, "pull-requests": "read", "issues": "read", "id-token": "write", "actions": "read"}},
@@ -60,7 +61,7 @@ def test_publish_only_uploads_the_final_status_from_main():
 
 def test_the_needs_graph():
     needs = {j: set([n] if isinstance(n := v.get("needs", []), str) else n) for j, v in WATCH.items()}
-    assert needs == {"check": set(), "decide": {"check"}, "fix": {"check", "decide"}, "validate": {"check", "fix"},
+    assert needs == {"check": set(), "decide": {"check"}, "fix": {"check", "decide"}, "validate": {"check", "decide", "fix"},
                      "open-pr": {"check", "decide", "fix", "validate"}, "grade-pr": {"check", "decide"},
                      "report": {"check", "decide", "fix", "validate", "open-pr", "grade-pr"}, "publish": {"report"},
                      "self-test": {"check"}}
@@ -149,7 +150,7 @@ def test_jobs_that_run_untrusted_code_never_write_a_cache():
 @pytest.mark.parametrize("path", FILES, ids=lambda f: f.name)
 def test_every_action_is_pinned(path):
     uses = re.findall(r"^\s*-?\s*uses:\s*(.+)$", path.read_text(), re.M)
-    assert uses
+    assert uses or path.stem == "fix-command"
     for u in uses:
         assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+", u), u
 
@@ -203,3 +204,35 @@ def test_the_schedule_keeps_its_lead_over_the_widget_all_year():
     for month in (1, 7):  # both sides of daylight saving time
         at = lambda h, m, z: dt.datetime(2027, month, 1, h, m, tzinfo=ZoneInfo(z))
         assert at(int(hour), int(minute), zone) - at(5, 7, s["timezone"]) == dt.timedelta(minutes=45)
+
+
+def test_only_the_owners_fix_comment_on_an_open_watch_issue_starts_a_run():
+    flow, job = FLOWS["fix-command"], FLOWS["fix-command"]["jobs"]["start"]
+    assert flow[True] == {"issue_comment": {"types": ["created"]}}  # an edit starts nothing
+    for part in ("comment.user.login == 'zadelobo'", "startsWith(github.event.comment.body, '/fix')",
+                 "!github.event.issue.pull_request", "issue.state == 'open'", "'protocol-watch')"):
+        assert part in job["if"]
+    assert "||" not in job["if"] and "secrets." not in text("fix-command", "start")
+    assert "issue_comment" not in FLOWS["protocol-watch"][True]  # strangers' comments never enter the watch's queue
+
+
+@pytest.mark.parametrize("body,starts", [("/fix", True), ("/fix drop it", True), ("/fix\ndrop it", True),
+                                         ("/fixture", False), ("/fix-it", False)])
+def test_what_counts_as_the_command(tmp_path, body, starts):
+    import os, subprocess
+    log = tmp_path / "log"
+    (tmp_path / "gh").write_text(f'#!/bin/bash\necho "$*" >> {log}\n')
+    (tmp_path / "gh").chmod(0o755)
+    subprocess.run(["bash", "-eo", "pipefail", "-c", steps("fix-command", "start")[0]["run"]], check=True, capture_output=True,
+                   env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "BODY": body, "COMMENT": "5",
+                        "GITHUB_REPOSITORY": "zadelobo/Fether"})
+    calls = log.read_text() if log.exists() else ""
+    assert ("workflow run protocol-watch.yml" in calls) == starts and ("comments/5/reactions" in calls) == starts
+    assert "drop it" not in calls
+
+
+def test_the_fix_job_uses_its_trusted_copy():
+    runs = [s.get("run", "") for s in steps("protocol-watch", "fix")]
+    copy = next(i for i, r in enumerate(runs) if "cp -R tools/protocol-watch" in r)
+    assert copy < next(i for i, r in enumerate(runs) if "git merge" in r or "merge -q" in r)  # before the PR's code
+    assert set(re.findall(r"python3 (\S+)", "\n".join(runs))) == {'"$RUNNER_TEMP/pw-tools/github_report.py"'}

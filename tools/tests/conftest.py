@@ -33,7 +33,7 @@ def offline(monkeypatch):
     def refuse(*a, **k):
         raise AssertionError("a test tried to use the network")
     for k in list(os.environ):
-        if k.startswith(("GITHUB_", "ASC_", "RUNNER_", "FETHER_", "ACTIONS_")) or k in ("CLAUDE_OUTCOME", "ATTEMPT_NOTES", "ATTEMPT_DECISION"):
+        if k.startswith(("GITHUB_", "ASC_", "RUNNER_", "FETHER_", "ACTIONS_")) or k in ("CLAUDE_OUTCOME", "ATTEMPT_NOTES", "ATTEMPT_DECISION", "ATTEMPT_PATCH", "NEW_SHA", "NEW_MODE"):
             monkeypatch.delenv(k)
     monkeypatch.setattr(socket.socket, "connect", refuse)
 
