@@ -4,8 +4,7 @@ import Foundation
 // `[u16 length BE][tag][payload]`, length counting tag + payload; a zero-length frame is a
 // keepalive (each side sends one every 2 s).
 //
-// DS -> robot:  0xfe hello (no payload, first on connect: turns on alerts and version info),
-//               0x12 joystick descriptors, 0x1b 0x02 every 10 s (meaning inferred: liveness).
+// DS -> robot:  0x12 joystick descriptors, 0x1b 0x02 every 10 s (meaning inferred: liveness).
 // Robot -> DS:  0x0c print, 0x0b warning/error, 0x17 alert text, 0x18 alert state,
 //               0x19 alert name, 0x1a terminal control text, 0x1c version info, 0x13, 0x15.
 
@@ -30,7 +29,6 @@ public struct DSJoystickDescriptor: Equatable, Sendable {
 }
 
 public enum DSConsoleFrame {
-    public static let hello: UInt8 = 0xfe
     public static let descriptors: UInt8 = 0x12
     public static let liveness: UInt8 = 0x1b
 
@@ -48,7 +46,7 @@ public enum DSConsoleFrame {
 
     /// What the official Driver Station sends right after connecting.
     public static func connectSequence(_ d: [DSJoystickDescriptor]) -> [UInt8] {
-        frame(hello) + descriptors(d) + frame(liveness, [0x02])
+        descriptors(d) + frame(liveness, [0x02])
     }
 }
 
