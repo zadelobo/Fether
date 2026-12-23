@@ -321,10 +321,16 @@ final class AppModel {
                             driven: wifi.drivenNetworks)
     }
 
+    private var wifiSearch: WiFiMonitor.Search { .init(program: program, team: teamNumber) }
+
     func applyWiFiFix(_ fix: WiFiMonitor.Fix) {
         switch fix {
         case let .join(networks):
-            wifi.join(networks)
+            wifi.join(networks, search: wifiSearch)
+        case let .enterPassword(ssid):
+            wifi.join([ssid], askAgain: true, search: wifiSearch)
+        case let .find(search):
+            wifi.find(search)
         case .showName:
             wifi.tap()
         case .useSystemcore:
@@ -403,6 +409,7 @@ final class AppModel {
         }
         defaults.removeObject(forKey: Keys.removedActAsDS)
         gamepads.onInput = { [weak self] in self?.pushInput() }
+        wifi.log = { [weak self] in self?.logApp($0, $1) }
     }
 
     // MARK: Haptics
@@ -456,6 +463,9 @@ final class AppModel {
         s.onStateChange = { [weak self] state in
             Task { @MainActor in self?.apply(state) }
         }
+        s.onForcedDisable = { [weak self] in
+            Task { @MainActor in self?.robotCodeStopped() }
+        }
         // Replies arrive at 50 Hz; hop to the main actor only when what is shown changes.
         let shown = StatusFilter()
         s.onStatus = { [weak self] status in
@@ -473,6 +483,15 @@ final class AppModel {
             Task { @MainActor in self?.log.appendRobot(level, text) }
         }
         return s
+    }
+
+    /// The session has already disabled. Drop the request here too, or the UI waits on "Enabling"
+    /// for a robot that was never asked again. Pushing it also cancels an Enable that raced this.
+    private func robotCodeStopped() {
+        if enabled { enabled = false; disableHaptic() }
+        enableProgress = nil
+        pushControl()
+        logApp(.warn, "Robot code stopped: disabled")
     }
 
     private func rebuildSession() {

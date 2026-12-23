@@ -25,7 +25,7 @@ Changelog lines that mention the Driver Station, the version mismatch between th
 | In the status | Meaning | Who changes it |
 | --- | --- | --- |
 | `simulated` | The newest versions a run passed with, against mrclib's simulated daemon | A green run, by itself (or `--accept`) |
-| `robot_tested` | The versions Fether was driven with on a physical robot | Only a reviewed commit to `robot_tested` in `baseline.json`, after a hardware test |
+| `robot_tested` | The versions Fether was driven with on a physical robot | Only a reviewed commit to `robot_tested` in `baseline.json`, after a hardware test. The app shows them in Settings > About, so change `TestedVersions.swift` in the same commit (a FetherCore test compares them) |
 
 "Confirmed on a robot" is said only of the second. Older status files had one set, `verified`, moved on by green runs: it is read as `simulated`.
 
