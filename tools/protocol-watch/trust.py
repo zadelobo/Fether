@@ -108,8 +108,11 @@ def referenced_issues(pr: dict) -> list[int]:
     return list(dict.fromkeys(int(x) for x in REFS.findall(pr.get("body") or "")))
 
 
-def release_state(gh: Gh, sha: str) -> dict | None:
-    """The newest recorded step for a commit: state (pending, success or failure), version, build, step, detail."""
+def release_state(gh: Gh, sha: str | None) -> dict | None:
+    """The newest recorded step for a commit: state (pending, success or failure), version, build, step, detail.
+    None without a record, or without a commit: GitHub can lose a merged PR's after a rewrite of the history."""
+    if not sha:
+        return None
     for s in pages(gh, f"/commits/{sha}/statuses"):  # newest first
         if s.get("context") == RELEASE_CONTEXT and allowed(s.get("creator")):
             fields, _, detail = (s.get("description") or "").partition(" | ")

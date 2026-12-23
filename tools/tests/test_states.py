@@ -105,6 +105,18 @@ def test_a_merge_the_release_never_noticed(github, run_report):
     assert run_report(status_json())["app_store"]["problem"]["kind"] == "release_failed"
 
 
+@pytest.mark.parametrize("lost", ["record", "commit"])
+def test_a_live_fix_whose_record_is_gone(github, run_report, store, lost):
+    """After a rewrite of the history, GitHub may drop the old merge commit, and the release's record with it."""
+    _, pr = shipped(github, state=None)
+    if lost == "commit":
+        pr["merge_commit_sha"] = None
+    github.add_release("1.0.1", "<!-- release:store -->Fether 1.0.1 is live on the App Store<!-- /release:store -->")
+    store.version = "1.0.1"
+    final = run_report(status_json())
+    assert final["status"] == "green" and final["app_store"]["problem"] is None
+
+
 @pytest.mark.parametrize("how", ["re-run", "newer release", "live"])
 def test_a_failed_release_that_was_sorted_out(github, run_report, store, how):
     _, pr = shipped(github, "failure")
