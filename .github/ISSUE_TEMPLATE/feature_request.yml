@@ -18,7 +18,7 @@ body:
     id: safety
     attributes:
       label: Does it change how the robot is enabled, disabled or driven?
-      options: ["No", "Yes", "Not sure"]
+      options: ["Not sure", "Yes", "No"]
     validations:
       required: true
   - type: checkboxes
