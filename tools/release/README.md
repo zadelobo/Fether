@@ -9,8 +9,16 @@
 | You merge a `protocol-watch/fix-*` PR that changes the app (anything under `ios/`) | The gate checks that you tested it on a robot (below). Then the release waits for your approval in the `app-store` environment, and runs the steps below |
 | You merge a `protocol-watch/fix-*` PR that does not change the app | Closes its issues: there is nothing to ship. If it is labelled `needs-robot-test`, it passes the gate first |
 | Any other push to `main` | Nothing |
-| Every two hours, while a shipped fix is waiting (otherwise the run stops after one quick check) | Reads the version the public App Store lookup serves (`itunes.apple.com/lookup`, US storefront). Closes each `awaiting-release` issue whose version is at or below it, and changes that version's GitHub release to "live on the App Store". Writes App Review's state on the GitHub release, and comments once on the issues if it rejected the version, also while the store serves nothing yet |
+| Every two hours, while a shipped fix is waiting (otherwise the run stops after one quick check) | Reads the version the public App Store lookup serves (`itunes.apple.com/lookup`, US storefront). Closes each `awaiting-release` issue whose version is at or below it, and changes that version's GitHub release to "live on the App Store". Writes App Review's state on the GitHub release, and comments once on the issues if it rejected the version, also while the store serves nothing yet. If Apple refuses the key, what is live is still closed and marked, and the job fails |
 | Run by hand (Actions, Release, Run workflow) | With **dry run** ticked (the default): archive and sign only, to check signing. Unticked: a full release of `main`, through the same gate |
+
+The workflow also starts the protocol watch, so that https://fether.zadelobo.com/status follows within minutes instead of the next morning, when:
+
+- a fix PR is merged, or the gate refuses it (`watch-merge`, before your approval)
+- the release job ends, submitted or failed, but not a dry run (`watch-release`)
+- the two-hourly check finds a version live or rejected, or resubmitted after a rejection (`watch-release`). GitHub often starts that check hours late
+
+Those two jobs can start workflows and nothing else.
 
 Only PRs that count as fix PRs in `../protocol-watch/trust.py` start a release: from this repository, by an allowlisted author.
 

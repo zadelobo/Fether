@@ -31,7 +31,7 @@ Changelog lines that mention the Driver Station, the version mismatch between th
 
 ## Daily run and fixes
 
-`.github/workflows/protocol-watch.yml` runs every day at 5:07 in Chicago, winter and summer, 45 minutes before the widget's own run (GitHub can start a scheduled run late, sometimes by hours; the widget then shows the day before). You can also run it from the Actions tab; tick **test** to open and close a test PR and issue instead of reporting. Each job has only the permissions it needs, on its own machine:
+`.github/workflows/protocol-watch.yml` runs every day at 5:07 in Chicago, winter and summer, 45 minutes before the widget's own run (GitHub can start a scheduled run late, sometimes by hours; the widget then shows the day before). The release workflow starts it too, whenever a fix's way to the App Store changes the status (see [Release](../release/README.md)). You can also run it from the Actions tab; tick **test** to open and close a test PR and issue instead of reporting. Each job has only the permissions it needs, on its own machine:
 
 | Job | What it does | Can write |
 | --- | --- | --- |

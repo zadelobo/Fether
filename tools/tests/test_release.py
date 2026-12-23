@@ -552,13 +552,80 @@ def test_the_key_file_is_removed_by_the_step_that_wrote_it():
 
 
 def test_environments_and_permissions():
-    assert {j: v.get("environment") for j, v in JOBS.items()} == {"gate": None, "notes": None, "release": "app-store", "live": "app-store-read"}
+    assert {j: v.get("environment") for j, v in JOBS.items()} == {"gate": None, "notes": None, "release": "app-store", "live": "app-store-read",
+                                                                 "watch-merge": None, "watch-release": None}
     assert {j: v["permissions"] for j, v in JOBS.items()} == {
         "gate": {"contents": "read", "issues": "write", "pull-requests": "write", "statuses": "write"},
         "notes": {"contents": "read"},
         "release": {"contents": "write", "issues": "write", "pull-requests": "read", "statuses": "write"},
-        "live": {"contents": "write", "issues": "write"}}
+        "live": {"contents": "write", "issues": "write"},
+        "watch-merge": {"actions": "write"}, "watch-release": {"actions": "write"}}
     assert FLOW["permissions"] == {} and JOBS["release"]["if"] == "needs.gate.outputs.release == 'yes'"
+
+
+def when(job, event, inputs=None, **needs):
+    """Evaluates a job's if: as GitHub would. needs maps a job to its result, or to (result, outputs)."""
+    expr = " ".join(JOBS[job]["if"].split()).replace("always()", "True").replace("&&", " and ").replace("||", " or ")
+    expr = re.sub(r"!(?!=)", " not ", expr)
+
+    def value(m):
+        path = m[0].split(".")
+        if path[0] == "github":
+            return repr(event)
+        if path[0] == "inputs":
+            return repr((inputs or {}).get(path[1]))
+        got = needs.get(path[1], "skipped")
+        result, outputs = got if isinstance(got, tuple) else (got, {})
+        return repr(result if path[2] == "result" else outputs.get(path[3], ""))
+    return bool(eval(re.sub(r"\b(?:github|inputs|needs)(?:\.[\w-]+)+", value, expr)))
+
+
+def test_a_merged_or_refused_fix_starts_the_watch_before_the_approval():
+    assert JOBS["watch-merge"]["needs"] == "gate"
+    assert when("watch-merge", "push", gate=("success", {"pr": "32"}))
+    assert when("watch-merge", "push", gate="failure")
+    assert not when("watch-merge", "push", gate="success")  # any other push to main
+    assert not when("watch-merge", "workflow_dispatch", gate="failure")
+    assert not when("watch-merge", "schedule")
+
+
+def test_a_release_or_news_from_the_app_store_starts_the_watch():
+    assert set(JOBS["watch-release"]["needs"]) == {"release", "live"}
+    for result in ("success", "failure", "cancelled"):
+        assert when("watch-release", "push", release=result)
+        assert when("watch-release", "workflow_dispatch", {"dry_run": False}, release=result)
+        assert not when("watch-release", "workflow_dispatch", {"dry_run": True}, release=result)
+        assert when("watch-release", "schedule", live=(result, {"changed": "yes"}))
+        assert not when("watch-release", "schedule", live=(result, {"changed": "no"}))
+    assert not when("watch-release", "push")
+    assert not when("watch-release", "schedule", live="success")  # nothing was waiting
+
+
+def test_how_the_watch_is_started():
+    for job in ("watch-merge", "watch-release"):
+        s, = JOBS[job]["steps"]
+        assert s["run"] == 'gh workflow run protocol-watch.yml --repo "$GITHUB_REPOSITORY" --ref main -f test=false'
+        assert "secrets." not in json.dumps(JOBS[job])
+
+
+def test_a_refused_apple_key_still_closes_what_is_live():
+    live = {s.get("id"): s for s in JOBS["live"]["steps"]}
+    assert live["store"]["continue-on-error"] is True and "steps.store" not in live["close"]["if"]
+    last = JOBS["live"]["steps"][-1]  # and the job is red all the same
+    assert last["if"] == "always() && steps.store.outcome == 'failure'" and "exit 1" in last["run"]
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_only_the_answer_of_the_live_step_becomes_an_output(tmp_path, code):
+    """GitHub refuses an output file with any other line in it, such as "#30: closed"."""
+    (tmp_path / "python3").write_text(f"#!/bin/bash\necho '#30: closed, 1.1.0 is live'\necho changed=yes\nexit {code}\n")
+    (tmp_path / "python3").chmod(0o755)
+    step = next(s for s in JOBS["live"]["steps"] if s.get("id") == "close")
+    got = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], capture_output=True, text=True, env={
+        **os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(tmp_path / "out"),
+        "LIVE": "1.1.0", "REVIEW_VERSION": "", "REVIEW_STATE": ""})
+    assert (got.returncode == 0) == (code == 0)
+    assert (tmp_path / "out").read_text() == "changed=yes\n" and "#30: closed" in got.stderr
 
 
 def test_the_inputs():

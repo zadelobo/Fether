@@ -11,6 +11,8 @@
 #   recorded as a commit status, so "Re-run failed jobs" picks up where it stopped, with the same version.
 # - live: every two hours, only while a shipped fix waits: closes the issues whose fix the App Store serves, and keeps
 #   App Review's answer on the GitHub release.
+# - watch-merge, watch-release: start the protocol watch when one of the above changes what the status page says: a fix
+#   is merged or refused, its release is submitted or fails, App Review rejects it, or it goes live.
 # - Run by hand with dry_run (default) to build and sign without uploading or submitting.
 #
 # The App Store Connect key reaches only the steps that call Apple. No other step of the release job has it.
@@ -87,6 +89,21 @@ jobs:
           PR: ${{ steps.push.outputs.pr }}
           ISSUES: ${{ steps.push.outputs.issues }}
         run: python3 tools/release/issues.py resolve --pr "$PR" --issues "$ISSUES"
+
+  # Its own job, before the release's approval, which can take days. A refused fix counts too: the status turns to
+  # attention. GitHub lets this repository's own token start a workflow only this way (workflow_dispatch).
+  watch-merge:
+    needs: gate
+    if: always() && github.event_name == 'push' && (needs.gate.outputs.pr != '' || needs.gate.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # to start the watch
+    steps: &start-watch
+      - name: Start the protocol watch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run protocol-watch.yml --repo "$GITHUB_REPOSITORY" --ref main -f test=false
 
   notes:
     needs: gate
@@ -306,6 +323,8 @@ jobs:
     permissions:
       contents: write # to mark the GitHub release
       issues: write
+    outputs:
+      changed: ${{ steps.close.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -323,7 +342,10 @@ jobs:
       - run: pip install -q --require-hashes -r tools/release/requirements.txt
         if: steps.wait.outputs.waiting == 'yes'
       - name: What the App Store serves, and what App Review says
+        # The live version comes from a public lookup, before the key is used. If Apple refuses the key, the step below
+        # still closes what is live, and the last step fails the job.
         id: store
+        continue-on-error: true
         if: steps.wait.outputs.waiting == 'yes'
         env:
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID || 'VYUCJU3KXA' }}
@@ -332,10 +354,29 @@ jobs:
         run: |
           python3 tools/release/asc.py store-state | tee -a "$GITHUB_OUTPUT"
       - name: Close the issues whose fix is live, mark its release
+        id: close
         if: steps.wait.outputs.waiting == 'yes'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           LIVE: ${{ steps.store.outputs.live }}
           REVIEW_VERSION: ${{ steps.store.outputs.review_version }}
           REVIEW_STATE: ${{ steps.store.outputs.review_state }}
-        run: python3 tools/release/issues.py live --version "$LIVE" --review-version "$REVIEW_VERSION" --review-state "$REVIEW_STATE"
+        run: |
+          python3 tools/release/issues.py live --version "$LIVE" --review-version "$REVIEW_VERSION" --review-state "$REVIEW_STATE" |
+            tee /dev/stderr | grep '^changed=' >> "$GITHUB_OUTPUT"
+      - name: Apple did not answer
+        if: always() && steps.store.outcome == 'failure'
+        run: |
+          echo "::error::The App Store check failed (see the step above it), so a rejection would go unnoticed. For HTTP 401, check the key in the app-store-read environment"
+          exit 1
+
+  watch-release:
+    needs: [release, live]
+    # The release ran, whatever came of it, or the App Store has news.
+    if: >-
+      always() && ((needs.release.result != 'skipped' && !inputs.dry_run) || needs.live.outputs.changed == 'yes')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # to start the watch
+    steps: *start-watch
