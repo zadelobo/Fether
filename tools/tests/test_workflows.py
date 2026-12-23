@@ -189,7 +189,7 @@ def test_ci():
     t = {j: text("ci", j) for j in FLOWS["ci"]["jobs"]}
     assert "pytest" in t["tools"] and "lint.sh" in t["lint"] and "swift test" in t["swift-test"]
     assert "CODE_SIGNING_ALLOWED=NO" in t["app-build"] and "generic/platform=iOS" in t["app-build"]
-    assert FLOWS["ci"]["jobs"]["app-build"]["runs-on"] == "macos-15"
+    assert FLOWS["ci"]["jobs"]["app-build"]["runs-on"] == "xcode-27"
     for job in ("tools", "app-build"):  # the release's own two machines
         assert "--require-hashes -r tools/release/requirements.txt" in t[job]
 

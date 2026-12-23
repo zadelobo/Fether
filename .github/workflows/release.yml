@@ -131,7 +131,7 @@ jobs:
   release:
     needs: [gate, notes]
     if: needs.gate.outputs.release == 'yes'
-    runs-on: macos-15
+    runs-on: xcode-27
     environment: app-store
     timeout-minutes: 150
     concurrency:
