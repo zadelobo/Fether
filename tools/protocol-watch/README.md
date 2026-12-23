@@ -36,7 +36,7 @@ Changelog lines that mention the Driver Station, the version mismatch between th
 | Job | What it does | Can write |
 | --- | --- | --- |
 | `check` | `check.py --daily` on `main` | nothing |
-| `decide` | Finds the open fix PR, and decides whether to attempt a fix | nothing |
+| `decide` | Finds the open fix PR and your `/fix` comments, and decides whether to attempt a fix | nothing |
 | `fix` | Claude Code writes a patch and `attempt.md`, in at most 25 minutes. Its token only reads, and it has no OIDC token | nothing |
 | `validate` | Refuses a patch outside the allowed paths, then grades it with `main`'s own checker | nothing |
 | `open-pr` | Commits the graded tree, pushes the branch and opens the draft PR. Runs no code from the patch | branches and PRs |
@@ -45,6 +45,8 @@ Changelog lines that mention the Driver Station, the version mismatch between th
 | `publish` | Sends `final.json` to the site. The only job with an OIDC token, and only on `main` | the site's status |
 
 If the `check` job itself dies, or the report cannot be finished because GitHub does not answer, the workflow still publishes `unknown`, with the history of the last status.
+
+To answer an attempt that needs a decision, comment `/fix` and what you decided on its issue: see "Answer on the issue" in [FIXING.md](FIXING.md). `.github/workflows/fix-command.yml` starts the run.
 
 The final status is published to https://fether.zadelobo.com/protocol-status.json, served by the site's Cloudflare Worker in `zadelobo/fether-site`, which accepts it only with this workflow's GitHub OIDC token from `main`. The status page (https://fether.zadelobo.com/status) and the iPhone widget's daily task read it there. Merging a fix PR that changes the app ships it to the App Store, and its issues close once that version is live: see [Release](../release/README.md).
 
