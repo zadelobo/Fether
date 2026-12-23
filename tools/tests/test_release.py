@@ -229,8 +229,8 @@ def test_claude_reads_everything_on_a_first_release(issues, repo, tmp_path):
 
 def test_whats_new_is_plain_text_shown_before_the_approval(issues, tmp_path, monkeypatch, capsys):
     text, shown = write_notes(issues, tmp_path, monkeypatch, note(
-        ("**Find your robot's Wi-Fi**", ["- Join it from the app 🚀", "Asks for the\npassword <once>"]), ("Also new", ["Shows Disabled"])))
-    assert text == ("Find your robot's Wi-Fi\n- Join it from the app\n- Asks for the password once\n\n"
+        ("**Find your robot's Wi-Fi**", ["- Join it from the app 🚀", "Asks for the\npassword <once>", "See Settings > About"]), ("Also new", ["Shows Disabled"])))
+    assert text == ("Find your robot's Wi-Fi\n- Join it from the app\n- Asks for the password once\n- See Settings, About\n\n"
                     "Also new\n- Shows Disabled\n")
     assert f"```text\n{text}```" in shown and "fixed line" not in shown and "::warning::" not in capsys.readouterr().out
 

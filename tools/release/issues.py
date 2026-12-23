@@ -276,6 +276,7 @@ def notes_input(args):
 def plain(text):
     """One line of plain text. App Store Connect refuses angle brackets and emoji, and shows Markdown as typed."""
     text = "".join(c if c.isprintable() else " " for c in str(text))
+    text = re.sub(r"\s+>\s+", ", ", text)  # a menu path: Settings > About
     text = "".join(c for c in text if ord(c) < 0x2190 and c not in "<>`*")
     return " ".join(text.split()).lstrip("-# ").strip()
 
