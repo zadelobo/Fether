@@ -28,9 +28,9 @@ on:
         type: boolean
         default: true
       phased:
-        description: Phased release over 7 days (turn off for an urgent fix)
+        description: Phased release, spreading automatic updates over 7 days (for a risky change)
         type: boolean
-        default: true
+        default: false
       override_reason:
         description: Why to ship without the robot-test gate. Written to the GitHub release. Leave empty to use the gate
         type: string
@@ -255,7 +255,7 @@ jobs:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           VERSION: ${{ steps.v.outputs.version }}
           BUILD: ${{ steps.v.outputs.build }}
-          PHASED: ${{ github.event_name != 'workflow_dispatch' || inputs.phased }}
+          PHASED: ${{ github.event_name == 'workflow_dispatch' && inputs.phased }}
           WHATS_NEW: ${{ needs.notes.outputs.text }}
         run: |
           [ -n "$WHATS_NEW" ] || { echo "::error::No What's New from the notes job"; exit 1; }
