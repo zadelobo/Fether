@@ -111,6 +111,19 @@ def test_the_fixing_agent_cannot_write():
     assert "FETHER_BOT_PRIVATE_KEY" not in text("protocol-watch", "fix")
 
 
+def test_the_fixing_agent_does_not_inspect_the_library():
+    claude = next(s for s in steps("protocol-watch", "fix") if "claude-code-action" in s.get("uses", ""))
+    allowed, denied = (re.search(rf'--{k} "([^"]+)"', claude["with"]["claude_args"])[1] for k in ("allowedTools", "disallowedTools"))
+    for tool in ("strings", "objdump", "nm"):
+        assert f"Bash({tool}:*)" not in allowed and f"Bash({tool}:*)" in denied
+    assert "Read(/${{ runner.temp }}/pw-work/mrclib/**)" in denied
+    # Only the headers leave the check job.
+    uploads = [s["with"] for s in steps("protocol-watch", "check") if "upload-artifact" in s.get("uses", "")]
+    assert [u["path"] for u in uploads if "mrclib" in u["path"]] == ["${{ runner.temp }}/pw-work/mrclib/*/headers/"]
+    for f in ("FIXING.md", "github_report.py"):
+        assert "Never disassemble, decompile or inspect the mrclib library" in (ROOT / "tools/protocol-watch" / f).read_text()
+
+
 @pytest.mark.parametrize("flow,job", [(f, j) for f in FLOWS for j in FLOWS[f]["jobs"]])
 def test_checkouts_keep_no_credentials(flow, job):
     for s in steps(flow, job):

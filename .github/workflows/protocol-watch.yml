@@ -89,11 +89,11 @@ jobs:
         with:
           name: pw-check
           path: ${{ runner.temp }}/out/
-      - name: mrclib, for the fixing agent to read
+      - name: mrclib's headers, for the fixing agent to read. Never the library itself (FIXING.md, Hard limits)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pw-mrclib
-          path: ${{ runner.temp }}/pw-work/mrclib/
+          name: pw-mrclib-headers
+          path: ${{ runner.temp }}/pw-work/mrclib/*/headers/
           if-no-files-found: ignore
           retention-days: 3
 
@@ -180,7 +180,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true # missing when no mrclib could be downloaded
         with:
-          name: pw-mrclib
+          name: pw-mrclib-headers
           path: .protocol-watch/mrclib
       - name: Trusted copy of main's tools
         # Taken before the fix PR's code, and before the agent can change anything.
@@ -237,10 +237,11 @@ jobs:
           # github-actions is fix-command.yml, which starts the watch for a /fix comment of the owner.
           allowed_bots: claude,github-actions
           prompt: ${{ steps.prompt.outputs.text }}
+          # check.py needs the mrclib library on this machine. The agent may run it that way, but not read it.
           claude_args: |
             --max-turns 60
-            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git add:*),Bash(git commit:*),Bash(git diff:*),Bash(git status:*),Bash(git log:*),Bash(git show:*),Bash(strings:*),Bash(objdump:*),Bash(nm:*),Bash(swift build:*),Bash(swift test:*),Bash(python3 tools/protocol-watch/check.py:*),Bash(cat:*),Bash(ls:*),Bash(date:*)"
-            --disallowedTools "WebFetch,WebSearch,Bash(git push:*),Bash(gh:*),Bash(curl:*)"
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git add:*),Bash(git commit:*),Bash(git diff:*),Bash(git status:*),Bash(git log:*),Bash(git show:*),Bash(swift build:*),Bash(swift test:*),Bash(python3 tools/protocol-watch/check.py:*),Bash(cat:*),Bash(ls:*),Bash(date:*)"
+            --disallowedTools "WebFetch,WebSearch,Bash(git push:*),Bash(gh:*),Bash(curl:*),Bash(strings:*),Bash(objdump:*),Bash(nm:*),Read(/${{ runner.temp }}/pw-work/mrclib/**)"
 
       - name: What Claude Code was not allowed to do
         if: always() && steps.claude.outputs.execution_file != ''
