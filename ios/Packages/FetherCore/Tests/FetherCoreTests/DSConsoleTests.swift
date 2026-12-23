@@ -34,7 +34,11 @@ final class DSConsoleTests: XCTestCase {
         var r = DSFrameReader()
         XCTAssertEqual(r.append([0, 0, 0, 2, 0x1b]), [])
         XCTAssertEqual(r.append([0x02, 0, 0]), [[0x1b, 0x02]])
-        XCTAssertEqual(DSConsoleFrame.connectSequence([FetherGamepad.descriptor]).prefix(3), [0, 1, 0xfe])
+        // No 0xfe hello (dropped for every robot): descriptors come first.
+        let seq = DSConsoleFrame.connectSequence([FetherGamepad.descriptor])
+        XCTAssertEqual(seq[2], 0x12)
+        XCTAssertEqual(seq.suffix(4), [0, 2, 0x1b, 0x02])
+        XCTAssertFalse(seq.starts(with: [0, 1, 0xfe]))
         XCTAssertEqual(DSConsoleFrame.descriptors([]), [0, 2, 0x12, 0])
     }
 
