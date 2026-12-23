@@ -15,7 +15,7 @@ final class TestedVersionsTests: XCTestCase {
 
         XCTAssertEqual(tested["ds"], "v" + TestedVersions.driverStation)
         XCTAssertEqual(tested["wpilib"], "v" + TestedVersions.wpilib)
-        // The image tag also ends in a build number: limelightosr-2027.0.0-beta15-220.
+        // The image tag also ends in a build number: limelightosr-2027.1.0-beta-release-271.
         let image = try XCTUnwrap(tested["systemcore_beta"])
         XCTAssertTrue(image.hasPrefix("limelightosr-" + TestedVersions.systemcore + "-"), image)
     }

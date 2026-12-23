@@ -89,7 +89,7 @@ tools/ci/lint.sh   # actionlint and shellcheck
 - mrclib on FRC Maven is the closest public proxy for the daemon in a Systemcore image. A matching version is the best available evidence, not proof: confirm on a robot before relying on a red-to-green change
 - A green or yellow result comes from simulation. Only `robot_tested` says what a robot confirmed
 - The fixing agent's code runs in `fix` and `validate`, on machines with no write token. The key for Claude is on the machine that runs `fix`, so limit what it can spend
-- The baseline pairing (mrclib `2027.1.0-alpha-1-119-gc10fca9` with Systemcore beta15) is inferred from publish dates; its 125 ms watchdog and joystick mapping match what was measured on hardware
+- Which mrclib a Systemcore image carries is inferred from publish dates: `2027.1.3` for 2027.1.0-beta (build 271), and `2027.1.0-alpha-1-119-gc10fca9` for beta15. The older one's 125 ms watchdog and joystick mapping match what was measured on hardware
 
 ## Running it
 
