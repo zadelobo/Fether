@@ -23,6 +23,7 @@ on:
     # 45 minutes before the widget's 5:52 run, all year. GitHub can start a scheduled run late, even by hours.
     - cron: "7 5 * * *"
       timezone: America/Chicago
+  # Also how fix-command.yml starts a run for a /fix comment.
   workflow_dispatch:
     inputs:
       test:
@@ -109,6 +110,10 @@ jobs:
       attempt: ${{ steps.attempt.outputs.attempt }}
       pr: ${{ steps.pr.outputs.pr }}
       pr_sha: ${{ steps.pr.outputs.pr_sha }}
+      # The open fix PR that a /fix comment's attempt continues. Empty for an attempt that starts from main.
+      update_pr: ${{ steps.attempt.outputs.update_pr }}
+      update_sha: ${{ steps.attempt.outputs.update_sha }}
+      update_branch: ${{ steps.attempt.outputs.update_branch }}
     env:
       GITHUB_TOKEN: ${{ github.token }}
     steps:
@@ -128,8 +133,9 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/out"
           python3 tools/protocol-watch/github_report.py should-attempt --status "$RUNNER_TEMP/pw-check/status.json" \
-            --issues-out "$RUNNER_TEMP/out/issues.json" | tee "$RUNNER_TEMP/decide.txt"
+            --issues-out "$RUNNER_TEMP/out/issues.json" --requests-out "$RUNNER_TEMP/out/requests.json" | tee "$RUNNER_TEMP/decide.txt"
           echo "attempt=$(tail -1 "$RUNNER_TEMP/decide.txt")" >> "$GITHUB_OUTPUT"
+          jq -r '.update // {} | to_entries[] | "update_\(.key)=\(.value)"' "$RUNNER_TEMP/out/requests.json" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pw-decide
@@ -176,15 +182,43 @@ jobs:
         with:
           name: pw-mrclib
           path: .protocol-watch/mrclib
+      - name: Trusted copy of main's tools
+        # Taken before the fix PR's code, and before the agent can change anything.
+        run: cp -R tools/protocol-watch "$RUNNER_TEMP/pw-tools"
+      - name: Start from the open fix PR, when a /fix comment asks to go on with it
+        id: start
+        env:
+          UPDATE_PR: ${{ needs.decide.outputs.update_pr }}
+          UPDATE_SHA: ${{ needs.decide.outputs.update_sha }}
+        run: |
+          if [ -n "$UPDATE_SHA" ]; then
+            git fetch -q --unshallow origin && git fetch -q origin "$UPDATE_SHA"
+            if git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              merge -q --no-ff -m "The code of fix PR #$UPDATE_PR" "$UPDATE_SHA"; then
+              echo from=pr >> "$GITHUB_OUTPUT"
+            else
+              # It conflicts with main: start from main, with the PR's changes to read.
+              git merge --abort
+              mkdir -p .protocol-watch
+              git diff "$GITHUB_SHA...$UPDATE_SHA" > .protocol-watch/pr.diff
+              echo from=conflict >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Prompt
         id: prompt
+        env:
+          BASE: ${{ steps.start.outputs.base }}
+          FROM: ${{ steps.start.outputs.from }}
+          UPDATE_PR: ${{ needs.decide.outputs.update_pr }}
         # .protocol-watch is git-ignored, so none of this ends up in the patch.
         run: |
           mkdir -p .protocol-watch && cp "$RUNNER_TEMP/pw-check/status.json" .protocol-watch/
           if [ -d "$RUNNER_TEMP/pw-work/swift/usr/bin" ]; then echo "$RUNNER_TEMP/pw-work/swift/usr/bin" >> "$GITHUB_PATH"; fi
           git config user.name "claude[bot]" && git config user.email "209825114+claude[bot]@users.noreply.github.com"
-          python3 tools/protocol-watch/github_report.py fix-prompt --status "$RUNNER_TEMP/pw-check/status.json" \
-            --issues "$RUNNER_TEMP/pw-decide/issues.json" --base "$GITHUB_SHA" --out "$RUNNER_TEMP/prompt.md"
+          python3 "$RUNNER_TEMP/pw-tools/github_report.py" fix-prompt --status "$RUNNER_TEMP/pw-check/status.json" \
+            --issues "$RUNNER_TEMP/pw-decide/issues.json" --requests "$RUNNER_TEMP/pw-decide/requests.json" \
+            --base "$BASE" --start "${FROM:-main}" --pr "$UPDATE_PR" --out "$RUNNER_TEMP/prompt.md"
           END="end-$(openssl rand -hex 16)"
           { echo "text<<$END"; cat "$RUNNER_TEMP/prompt.md"; echo "$END"; } >> "$GITHUB_OUTPUT"
 
@@ -200,7 +234,8 @@ jobs:
           # This job's own token, which only reads. Without it the action would ask for OIDC and get a token that writes.
           github_token: ${{ github.token }}
           # Runs started from a Claude Code session are triggered by the claude bot.
-          allowed_bots: claude
+          # github-actions is fix-command.yml, which starts the watch for a /fix comment of the owner.
+          allowed_bots: claude,github-actions
           prompt: ${{ steps.prompt.outputs.text }}
           claude_args: |
             --max-turns 60
@@ -212,17 +247,20 @@ jobs:
         continue-on-error: true
         env:
           EXECUTION: ${{ steps.claude.outputs.execution_file }}
-        run: python3 tools/protocol-watch/github_report.py denials --execution "$EXECUTION"
+        run: python3 "$RUNNER_TEMP/pw-tools/github_report.py" denials --execution "$EXECUTION"
 
       - name: Collect the patch and the notes
         id: collect
         if: always()
         # The patch is taken from the checkout, so nothing is lost when the agent wrote no patch file, or did not commit.
         # What it committed counts wherever it is, so patch_filter.py can refuse it. What it left uncommitted counts
-        # only where a fix may go: anything else is scratch.
+        # only where a fix may go: anything else is scratch. The patch is always the whole change against main, with the
+        # fix PR's code when the attempt started from it. patch=yes means that this attempt changed something.
+        env:
+          BASE: ${{ steps.start.outputs.base }}
         run: |
           mkdir -p "$RUNNER_TEMP/out"
-          [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ] || echo "::notice::Claude Code committed nothing"
+          [ "$(git rev-parse HEAD)" != "$BASE" ] || echo "::notice::Claude Code committed nothing"
           git reset -q || true
           git add -A -- ios README.md tools/protocol-watch || true
           git diff --cached --binary --no-ext-diff --no-textconv "$GITHUB_SHA" > "$RUNNER_TEMP/out/fix.patch" || true
@@ -230,7 +268,7 @@ jobs:
           if [ -f .protocol-watch/attempt.md ] && [ ! -L .protocol-watch/attempt.md ]; then
             head -c 20000 .protocol-watch/attempt.md > "$RUNNER_TEMP/out/attempt.md"
           fi
-          if [ -s "$RUNNER_TEMP/out/fix.patch" ]; then echo patch=yes; else echo patch=no; fi >> "$GITHUB_OUTPUT"
+          if [ "$(git write-tree)" != "$(git rev-parse "$BASE^{tree}")" ]; then echo patch=yes; else echo patch=no; fi >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -240,7 +278,7 @@ jobs:
             ${{ runner.temp }}/out/attempt.md
 
   validate:
-    needs: [check, fix]
+    needs: [check, decide, fix]
     if: needs.fix.outputs.patch == 'yes'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -293,10 +331,11 @@ jobs:
           python3 "$RUNNER_TEMP/pw-tools/github_report.py" grade --status "$RUNNER_TEMP/out/patch-status.json" \
             --notes "$RUNNER_TEMP/out/validate.md" | tee -a "$GITHUB_OUTPUT"
       - name: Open a PR for it?
-        # Yes when it clears the check, or when it changes the checker, which only a person can judge.
+        # Yes when it clears the check, or when it changes the checker, which only a person can judge. A further attempt
+        # on an open fix PR goes there whatever its grade, marked as failing, so the PR keeps every attempt.
         id: result
         env:
-          OPEN: ${{ steps.filter.outputs.ok == 'yes' && (steps.grade.outputs.clear == 'yes' || steps.filter.outputs.checker == 'yes') }}
+          OPEN: ${{ steps.filter.outputs.ok == 'yes' && (steps.grade.outputs.clear == 'yes' || steps.filter.outputs.checker == 'yes' || needs.decide.outputs.update_pr != '') }}
         run: if [ "$OPEN" = true ]; then echo open=yes; else echo open=no; fi >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -313,6 +352,7 @@ jobs:
       pull-requests: write
     outputs:
       sha: ${{ steps.push.outputs.sha }}
+      mode: ${{ steps.push.outputs.mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -349,21 +389,41 @@ jobs:
           VIA_APP: ${{ steps.app.outputs.token != '' && format('{0}[bot]', steps.app.outputs.app-slug) == vars.FETHER_BOT_LOGIN }}
           PUSH_TOKEN: ${{ steps.app.outputs.token != '' && format('{0}[bot]', steps.app.outputs.app-slug) == vars.FETHER_BOT_LOGIN && steps.app.outputs.token || github.token }}
           TREE: ${{ needs.validate.outputs.tree }}
+          UPDATE_SHA: ${{ needs.decide.outputs.update_sha }}
+          UPDATE_BRANCH: ${{ needs.decide.outputs.update_branch }}
         run: |
           BRANCH="protocol-watch/fix-$(date -u +%Y%m%d)-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           git switch -q -c "$BRANCH"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # Judged again here: the validate job ran the patch's code, so what it says about the patch is not proof.
-          python3 "$RUNNER_TEMP/pw-tools/patch_filter.py" --repo . --patch "$RUNNER_TEMP/pw-fix/fix.patch" | tee -a "$GITHUB_OUTPUT"
+          python3 "$RUNNER_TEMP/pw-tools/patch_filter.py" --repo . --patch "$RUNNER_TEMP/pw-fix/fix.patch" \
+            | tee "$RUNNER_TEMP/filter.txt" | tee -a "$GITHUB_OUTPUT"
           [ "$(git write-tree)" = "$TREE" ] || { echo "::error::this is not the tree that was graded"; exit 1; }
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -q -m "Protocol watch: fix drafted by Claude Code, graded by main's checker"
-          # shellcheck disable=SC2016 # git runs the helper, which reads the token from the environment
-          git -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$PUSH_TOKEN"; }; f' \
-            push -q origin "HEAD:refs/heads/$BRANCH"
-          { echo "branch=$BRANCH"; echo "sha=$(git rev-parse HEAD)"; } >> "$GITHUB_OUTPUT"
+          push() { # commit, branch
+            # shellcheck disable=SC2016 # git runs the helper, which reads the token from the environment
+            git -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$PUSH_TOKEN"; }; f' \
+              push -q origin "$1:refs/heads/$2"
+          }
+          MODE=new
+          # On the open fix PR: one commit with exactly the graded tree, on top of the PR's last commit and of main. A
+          # patch that changes the checker gets a PR of its own, so that it never mixes with a fix of the app.
+          if [ -n "$UPDATE_SHA" ] && ! grep -qx "checker=yes" "$RUNNER_TEMP/filter.txt"; then
+            git fetch -q --depth=1 origin "$UPDATE_SHA"
+            COMMIT=$(git commit-tree "$TREE" -p "$UPDATE_SHA" -p "$GITHUB_SHA" \
+              -m "Protocol watch: another attempt by Claude Code, graded by main's checker")
+            if push "$COMMIT" "$UPDATE_BRANCH"; then MODE=update BRANCH="$UPDATE_BRANCH"
+            else echo "::warning::could not add to $UPDATE_BRANCH (it moved on, or main changed a workflow since): opening a new PR"; fi
+          fi
+          if [ "$MODE" = new ]; then
+            git commit -q -m "Protocol watch: fix drafted by Claude Code, graded by main's checker"
+            COMMIT=$(git rev-parse HEAD)
+            push "$COMMIT" "$BRANCH"
+          fi
+          { echo "mode=$MODE"; echo "branch=$BRANCH"; echo "sha=$COMMIT"; } >> "$GITHUB_OUTPUT"
           if [ "$VIA_APP" = true ]; then echo ci=auto; else echo ci=manual; fi >> "$GITHUB_OUTPUT"
           [ "$VIA_APP" = true ] || echo "::warning::no fix PR bot is set up (FETHER_BOT_*): CI and the Claude review must be started by hand on this PR"
-      - name: Open the draft PR
+      - name: Open the draft PR, or update the open one
         env:
           GITHUB_TOKEN: ${{ steps.push.outputs.ci == 'auto' && steps.app.outputs.token || github.token }}
           BRANCH: ${{ steps.push.outputs.branch }}
@@ -371,10 +431,13 @@ jobs:
           APP: ${{ steps.push.outputs.app }}
           CHECKER: ${{ steps.push.outputs.checker }}
           CLEAR: ${{ needs.validate.outputs.clear }}
+          MODE: ${{ steps.push.outputs.mode }}
+          UPDATE_PR: ${{ needs.decide.outputs.update_pr }}
         run: |
-          python3 "$RUNNER_TEMP/pw-tools/github_report.py" open-pr --status "$RUNNER_TEMP/pw-check/status.json" \
+          TO=(open-pr --branch "$BRANCH"); [ "$MODE" != update ] || TO=(update-pr --pr "$UPDATE_PR")
+          python3 "$RUNNER_TEMP/pw-tools/github_report.py" "${TO[@]}" --status "$RUNNER_TEMP/pw-check/status.json" \
             --issues "$RUNNER_TEMP/pw-decide/issues.json" --attempt "$RUNNER_TEMP/pw-fix/attempt.md" \
-            --branch "$BRANCH" --app "$APP" --checker "$CHECKER" --clear "$CLEAR" --ci "$CI_START" | tee -a "$GITHUB_STEP_SUMMARY"
+            --app "$APP" --checker "$CHECKER" --clear "$CLEAR" --ci "$CI_START" | tee -a "$GITHUB_STEP_SUMMARY"
 
   grade-pr:
     needs: [check, decide]
@@ -440,6 +503,11 @@ jobs:
           name: pw-check
           path: ${{ runner.temp }}/pw-check
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.decide.result == 'success'
+        with:
+          name: pw-decide
+          path: ${{ runner.temp }}/pw-decide
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.fix.result == 'success'
         with:
           name: pw-fix
@@ -464,6 +532,7 @@ jobs:
           ATTEMPT_NOTES: ${{ runner.temp }}/pw-fix/attempt.md
           VALIDATION_NOTES: ${{ runner.temp }}/pw-validate/validate.md
           NEW_SHA: ${{ needs.open-pr.outputs.sha }}
+          NEW_MODE: ${{ needs.open-pr.outputs.mode }}
           PR_SHA: ${{ needs.decide.outputs.pr_sha }}
         run: |
           mkdir -p "$RUNNER_TEMP/out"
@@ -474,7 +543,8 @@ jobs:
           PREV="$RUNNER_TEMP/prev.json"
           [ -f "$RUNNER_TEMP/pw-check/status.json" ] || curl -fsS --retry 3 -o "$PREV" "$STATUS_URL" || true
           python3 tools/protocol-watch/github_report.py report --status "$RUNNER_TEMP/pw-check/status.json" --prev "$PREV" \
-            --pr-status "$GRADE" --pr-sha "$GRADED" --out "$RUNNER_TEMP/out/final.json" && FAILED=no || FAILED=yes
+            --pr-status "$GRADE" --pr-sha "$GRADED" --requests "$RUNNER_TEMP/pw-decide/requests.json" \
+            --out "$RUNNER_TEMP/out/final.json" && FAILED=no || FAILED=yes
           if [ "$FAILED" = yes ]; then # GitHub did not answer, for example. The page says so, and this job still fails
             echo "::error::the report failed: publishing \"unknown\" in its place"
             [ -f "$RUNNER_TEMP/pw-check/prev.json" ] && PREV="$RUNNER_TEMP/pw-check/prev.json"

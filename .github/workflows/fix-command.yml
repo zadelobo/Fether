@@ -1,0 +1,40 @@
+# "/fix <what you decided>" on an open protocol watch issue starts another fix attempt.
+# See "Answer on the issue" in tools/protocol-watch/FIXING.md.
+#
+# This only shows that the comment was seen and starts the protocol watch. The watch reads the comments itself, so
+# nothing from the comment is passed on here, and one that this workflow misses is picked up by the next daily run.
+# It is a workflow of its own so that other people's comments never enter the watch's queue.
+name: Fix command
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  start:
+    # Only the owner, only on an open issue of the watch, never on a PR.
+    if: >-
+      github.event.comment.user.login == 'zadelobo' && startsWith(github.event.comment.body, '/fix')
+      && !github.event.issue.pull_request && github.event.issue.state == 'open'
+      && contains(github.event.issue.labels.*.name, 'protocol-watch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # to start the watch
+      issues: write # to react to the comment
+    steps:
+      - name: React to the comment and start the watch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BODY: ${{ github.event.comment.body }}
+          COMMENT: ${{ github.event.comment.id }}
+        run: |
+          [[ "$BODY" =~ ^/fix([[:space:]]|$) ]] || { echo "not the /fix command"; exit 0; }
+          gh api --silent "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT/reactions" -f content=eyes || true
+          gh workflow run protocol-watch.yml --repo "$GITHUB_REPOSITORY" --ref main -f test=false
