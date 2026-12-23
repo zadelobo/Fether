@@ -442,7 +442,7 @@ def test_phased_release(asc, apple, tmp_path):
     assert order.index("/v1/appStoreVersionPhasedReleases") < order.index("/v1/reviewSubmissions")
 
 
-def test_phased_off_for_an_urgent_fix(asc, apple, tmp_path):
+def test_phased_off_turns_off_what_an_earlier_submission_set(asc, apple, tmp_path):
     apple.builds["1.0.1", "57.1"] = "VALID"
     apple.version("1.0.1", "PREPARE_FOR_SUBMISSION")
     apple.phased["v1"] = "ph1"
@@ -563,7 +563,12 @@ def test_environments_and_permissions():
 
 def test_the_inputs():
     inputs = FLOW[True]["workflow_dispatch"]["inputs"]
-    assert inputs["phased"]["default"] is True and inputs["dry_run"]["default"] is True and inputs["override_reason"]["default"] == ""
+    assert inputs["phased"]["default"] is False and inputs["dry_run"]["default"] is True and inputs["override_reason"]["default"] == ""
+
+
+def test_only_a_hand_run_release_can_be_phased():
+    submit = next(s for s in JOBS["release"]["steps"] if s.get("name") == "Submit for review")
+    assert submit["env"]["PHASED"] == "${{ github.event_name == 'workflow_dispatch' && inputs.phased }}"
 
 
 def test_the_tools_are_pinned():
