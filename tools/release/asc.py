@@ -279,7 +279,7 @@ def main(argv=None):
     s = sub.add_parser("submit")
     for o in ("version", "build", "notes-file"):
         s.add_argument(f"--{o}", required=True)
-    s.add_argument("--phased", choices=("true", "false"), default="true")
+    s.add_argument("--phased", choices=("true", "false"), default="false")
     s.add_argument("--wait-minutes", type=int, default=90)
     sub.add_parser("store-state")
     a = p.parse_args(argv)
