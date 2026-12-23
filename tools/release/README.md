@@ -24,11 +24,19 @@ A release run by hand checks every PR merged since the last release the same way
 
 An automatic release checks only the fix PR itself, but ships everything on `main`. The job summary and the GitHub release list every commit since the last release and mark those that change the app: read that list before you approve.
 
+## What's New
+
+Before the approval, the `notes` job has Claude write What's New from the net change to the app since the last release. [WHATS_NEW.md](WHATS_NEW.md) says how: edit it to change the style. Claude can only read files in that job. `issues.py notes` checks the answer (length, no links, issue numbers or internal names) and lays it out as plain text.
+
+The run's summary shows the text exactly as it will be published. Read it before you approve. If it is wrong, reject the approval and re-run the job `notes` for a new one. If Claude fails or its text does not pass the check, the summary says so and a fixed line is used, so a release never waits on Claude.
+
+A dry run writes the text too, without publishing it.
+
 ## The steps, and re-running them
 
 1. **Version**: the patch after the newest of the last `v*` tag and every version App Store Connect has finished with, so 1.0.0 becomes 1.0.1. If `MARKETING_VERSION` in `ios/project.yml` is ahead of that, it is used instead: set it to start a new minor or major version, such as 1.1.0. A version that is still editable there never shipped, so its number is used again
 2. **Archive**, then **export and upload**
-3. **Submit for review**, released automatically once approved, as a phased release: automatic updates reach users over 7 days, and you can pause it in App Store Connect. Anyone can update by hand at once. Untick **phased** on a hand-run release for an urgent fix. What's New summarizes the commits that change the app
+3. **Submit for review**, released automatically once approved, as a phased release: automatic updates reach users over 7 days, and you can pause it in App Store Connect. Anyone can update by hand at once. Untick **phased** on a hand-run release for an urgent fix. What's New is the text you read before approving (below)
 4. **Tag** the commit `v<version>` and publish the **GitHub release** "Fether <version>"
 5. Label the issues **`awaiting-release`**, reopening any the merge closed
 

@@ -187,23 +187,81 @@ def test_a_dry_run_needs_no_gate(issues, capsys):
 
 # ---------------------------------------------------------------- the commit list
 
-def test_the_commit_list_and_whats_new(github, issues, repo, tmp_path, monkeypatch, capsys):
+def test_the_commit_list(github, issues, repo, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "sum"))
-    issues.main(["changes", "--sha", repo[-1], "--body", str(tmp_path / "c.md"), "--whats-new", str(tmp_path / "w")])
+    issues.main(["changes", "--sha", repo[-1], "--body", str(tmp_path / "c.md")])
     text = (tmp_path / "c.md").read_text()
     assert [bool(re.search(rf"- {s[:7]} \*\*App\*\*", text)) for s in repo] == [True, False, True]
     assert "since v1.0.0" in text and "First version" not in text and "(#30)" in text
     assert "<!--" not in text and "@someone" not in text and text.strip() in (tmp_path / "sum").read_text()
-    assert (tmp_path / "w").read_text() == issues.WHATS_NEW + "\n\n- Answer the new hello b\n- Show the robot version"
     issues.main(["publish", "--version", "1.0.1", "--sha", repo[-1], "--changes", str(tmp_path / "c.md"), "--override-reason", "Event tomorrow"])
     body = github.releases[0]["body"]
     assert repo[0][:7] in body and "Reason: Event tomorrow" in body and "compare/v1.0.0...v1.0.1" in body
     assert issues.trust.markers(body, "release:awaiting", ".*") == []
 
 
-def test_whats_new_falls_back_to_the_fixed_line(issues):
-    assert issues.whats_new([]) == issues.whats_new(["Merge branch x"]) == issues.WHATS_NEW
-    assert len(issues.whats_new([f"{i} " + "y" * 300 for i in range(99)])) <= 4000
+# ---------------------------------------------------------------- What's New
+
+def note(*sections):
+    return json.dumps({"sections": [{"title": t, "items": list(i)} for t, i in sections]})
+
+
+def write_notes(issues, tmp_path, monkeypatch, answer):
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "sum"))
+    monkeypatch.setenv("NOTES", answer)
+    issues.main(["notes", "--out", str(tmp_path / "w")])
+    return (tmp_path / "w").read_text(), (tmp_path / "sum").read_text()
+
+
+def test_claude_reads_the_net_change_to_the_app(issues, repo, tmp_path):
+    issues.main(["notes-input", "--sha", repo[-1], "--out", str(tmp_path / "in")])
+    commits, diff = (tmp_path / "in/commits.md").read_text(), (tmp_path / "in/app.diff").read_text()
+    assert "Show the robot version" in commits and "answer the new hello" in commits
+    assert "Docs" not in commits and "First version" not in commits
+    assert "ios/a.swift" in diff and "ios/b.swift" in diff and "README" not in diff
+
+
+def test_claude_reads_everything_on_a_first_release(issues, repo, tmp_path):
+    git("tag", "-d", "v1.0.0")
+    issues.main(["notes-input", "--sha", repo[-1], "--out", str(tmp_path / "in")])
+    assert "First version" in (tmp_path / "in/commits.md").read_text() and "new file" in (tmp_path / "in/app.diff").read_text()
+
+
+def test_whats_new_is_plain_text_shown_before_the_approval(issues, tmp_path, monkeypatch, capsys):
+    text, shown = write_notes(issues, tmp_path, monkeypatch, note(
+        ("**Find your robot's Wi-Fi**", ["- Join it from the app 🚀", "Asks for the\npassword <once>", "See Settings > About"]), ("Also new", ["Shows Disabled"])))
+    assert text == ("Find your robot's Wi-Fi\n- Join it from the app\n- Asks for the password once\n- See Settings, About\n\n"
+                    "Also new\n- Shows Disabled\n")
+    assert f"```text\n{text}```" in shown and "fixed line" not in shown and "::warning::" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("answer", [
+    "", "null", "[]", "{", '{"sections": []}', '{"sections": ["x"]}', '{"sections": [{"title": "x", "items": "y"}]}',
+    note(("", ["x"])), note(("x", [])), note(("x", ["🚀"])), note(("x", ["y" * 251])), note(("x" * 71, ["y"])),
+    note(("x", ["y"] * 7)), note(*[("x", ["y"])] * 5), note(("x", ["See https://example.com"])), note(("x", ["Fixes #30"])),
+    note(("x", ["Fix drafted by Claude Code"])), note(("x", ["Protocol watch: y"]))])
+def test_an_unusable_answer_falls_back_to_the_fixed_line(issues, tmp_path, monkeypatch, capsys, answer):
+    text, shown = write_notes(issues, tmp_path, monkeypatch, answer)
+    assert text == issues.WHATS_NEW + "\n" and "**Claude wrote no usable text" in shown
+    assert "::warning::" in capsys.readouterr().out
+
+
+def test_a_text_too_long_for_the_app_store_is_refused_not_cut(issues):
+    with pytest.raises(ValueError, match="App Store"):
+        issues.render_notes(note(*[("x" * 70, ["y" * 250] * 6)] * 4))
+
+
+def test_the_notes_job():
+    job = JOBS["notes"]
+    assert job["needs"] == "gate" and JOBS["release"]["needs"] == ["gate", "notes"]
+    claude = next(s for s in job["steps"] if s.get("id") == "claude")
+    # The full action refuses push events. The notes never stop a release.
+    assert "/base-action@" in claude["uses"] and claude["continue-on-error"] is True
+    args = claude["with"]["claude_args"]
+    assert args.count('"Read,Glob,Grep"') == 2 and json.loads(re.search(r"--json-schema '(.*)'", args)[1])["required"] == ["sections"]
+    assert (ROOT / claude["with"]["prompt_file"]).exists()
+    submit = next(s for s in JOBS["release"]["steps"] if s.get("name") == "Submit for review")
+    assert submit["env"]["WHATS_NEW"] == "${{ needs.notes.outputs.text }}" and "ASC" not in json.dumps(job)
 
 
 # ---------------------------------------------------------------- App Store Connect
@@ -494,9 +552,10 @@ def test_the_key_file_is_removed_by_the_step_that_wrote_it():
 
 
 def test_environments_and_permissions():
-    assert {j: v.get("environment") for j, v in JOBS.items()} == {"gate": None, "release": "app-store", "live": "app-store-read"}
+    assert {j: v.get("environment") for j, v in JOBS.items()} == {"gate": None, "notes": None, "release": "app-store", "live": "app-store-read"}
     assert {j: v["permissions"] for j, v in JOBS.items()} == {
         "gate": {"contents": "read", "issues": "write", "pull-requests": "write", "statuses": "write"},
+        "notes": {"contents": "read"},
         "release": {"contents": "write", "issues": "write", "pull-requests": "read", "statuses": "write"},
         "live": {"contents": "write", "issues": "write"}}
     assert FLOW["permissions"] == {} and JOBS["release"]["if"] == "needs.gate.outputs.release == 'yes'"
