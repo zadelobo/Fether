@@ -1,4 +1,25 @@
-# Fether
+<p align="center">
+  <a href="https://fether.zadelobo.com"><img src="branding/readme/banner.png" alt="Fether: Driver Station, at the palm of your hand." width="100%"></a>
+</p>
+
+<p align="center">
+  <a href="https://apps.apple.com/app/fether-robot-control/id6848372530"><img src="branding/readme/app-store-badge.svg" alt="Download on the App Store" height="48"></a>
+</p>
+
+<p align="center">
+  <a href="https://fether.zadelobo.com">Website</a> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#using-it-in-robot-code">Robot code</a> ·
+  <a href="#safety-model">Safety model</a> ·
+  <a href="#driver-station-protocol">Protocol</a> ·
+  <a href="https://github.com/zadelobo/Fether/issues">Issues</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/zadelobo/Fether/releases/latest"><img src="https://img.shields.io/github/v/release/zadelobo/Fether?style=flat-square&labelColor=16181D&color=FF9900" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/iOS-17%2B-FF9900?style=flat-square&labelColor=16181D" alt="iOS 17 or later">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/zadelobo/Fether?style=flat-square&labelColor=16181D&color=FF9900" alt="Apache 2.0 license"></a>
+</p>
 
 Drive an FRC Systemcore robot from an iPhone, with no Driver Station laptop: on-screen sticks and buttons, or a game controller plugged into the phone's USB port or paired over Bluetooth.
 
@@ -15,15 +36,10 @@ iPhone (Fether app) ──control + joystick / UDP :1110──▶ MrcCommDaemon 
 
 ## Getting started
 
-What you need: a Systemcore robot running WPILib 2027 robot code (C++, Java or Python), an iPhone on iOS 17 or later, and a Mac with Xcode to build the app. No Driver Station laptop, and nothing to add to your robot code.
+What you need: a Systemcore robot running WPILib 2027 robot code (C++, Java or Python), and an iPhone on iOS 17 or later. No Driver Station laptop, and nothing to add to your robot code.
 
 1. **Robot code:** read the driver's controller as port 0, as you would with the official Driver Station (see [Using it in robot code](#using-it-in-robot-code)). Deploy as usual.
-2. **Build the app onto your iPhone.** On the Mac:
-   ```bash
-   brew install xcodegen
-   cd ios && xcodegen && open Fether.xcodeproj
-   ```
-   In Xcode, select the Fether target, then under Signing & Capabilities pick your team and change the bundle identifier (`com.boscostixs.Fether`) to one your team owns, e.g. `org.team1234.Fether`. Plug in the iPhone and press Run. The first time, the iPhone asks you to trust the developer: Settings › General › VPN & Device Management.
+2. **Install the app** from the [App Store](https://apps.apple.com/app/fether-robot-control/id6848372530). To build it yourself instead, see [Build and run](#build-and-run).
 3. **Connect.** Close the official Driver Station if it is open (the robot listens to one Driver Station at a time). Join the robot's Wi-Fi on the iPhone, open Fether, and in Settings pick the **Systemcore AP** preset, or a Custom host with the robot's address. Allow Local Network access when iOS asks. The status pill turns to the round-trip time when connected.
 4. **Drive, wheels off the ground first.** Pick Teleop (or Auto), then press ENABLE on the Drive tab, or hold the phone sideways and swipe up with three fingers. To disable, press DISABLE or touch the screen with three fingers. Check every mechanism moves the right way before putting the robot on the floor.
 
@@ -141,6 +157,8 @@ Two things the Systemcore does that robot code should know about: if the phone s
 
 ### Build and run
 
+Building needs a Mac with Xcode. To just use the app, get it from the [App Store](https://apps.apple.com/app/fether-robot-control/id6848372530).
+
 ```bash
 brew install xcodegen
 ```
@@ -149,7 +167,7 @@ brew install xcodegen
 cd ios && xcodegen
 ```
 
-Open `ios/Fether.xcodeproj`, select your team under Signing & Capabilities, change the bundle identifier (`com.boscostixs.Fether`) to one your team owns, and run on an iPhone.
+Open `ios/Fether.xcodeproj`, select your team under Signing & Capabilities, change the bundle identifier (`com.boscostixs.Fether`) to one your team owns, e.g. `org.team1234.Fether`, and run on an iPhone. The first time, the iPhone asks you to trust the developer: Settings › General › VPN & Device Management.
 
 ### Connecting
 
@@ -175,6 +193,12 @@ Hold the phone **sideways for the controller** and **upright for the panel**. Ro
 - The screen edge glows with the state: **blue** no link (pulsing while connecting), **red** connected and disabled, **amber** enable requested but the robot hasn't confirmed, **green** enabled. The status text and mark say the same thing, so color is never the only cue.
 - Enable is a rising double tap and disable is one heavy thud, so you can feel which happened without looking.
 - A tutorial shows the gestures the first time; replay it from Settings.
+
+| No link | Disabled |
+| :---: | :---: |
+| <img src="branding/readme/controller-offline.png" alt="Controller screen with a blue glow, offline"> | <img src="branding/readme/controller-disabled.png" alt="Controller screen with a red glow, disabled"> |
+| **Enable requested** | **Enabled** |
+| <img src="branding/readme/controller-pending.png" alt="Controller screen with an amber glow, enabling"> | <img src="branding/readme/controller-enabled.png" alt="Controller screen with a green glow, enabled"> |
 
 **Panel (portrait).** Three tabs:
 
@@ -249,3 +273,5 @@ cd ios/Packages/FetherCore && swift build && swift test
 ## License
 
 Fether is licensed under the [Apache License 2.0](LICENSE). The Fether name and the feather logo are not covered by the license: if you publish a modified version, give it a different name and icon. See [NOTICE](NOTICE).
+
+Fether is not affiliated with or endorsed by FIRST. Apple, iPhone and App Store are trademarks of Apple Inc.
