@@ -12,8 +12,8 @@ on:
 
 jobs:
   claude-review:
-    # Dependabot's PRs get no secrets, so the review could only fail on them.
-    if: github.actor != 'dependabot[bot]'
+    # PRs from forks and from Dependabot get no secrets, so the review could only fail on them.
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     # Optional: Filter by PR author
     # if: |
     #   github.event.pull_request.user.login == 'external-contributor' ||

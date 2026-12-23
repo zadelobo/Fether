@@ -1,0 +1,50 @@
+name: Bug report
+description: Something in Fether doesn't work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If a robot moved or stayed enabled when it should not have, please [report it privately](https://github.com/zadelobo/Fether/security/advisories/new) instead.
+        For connection problems, try [If it doesn't move](https://github.com/zadelobo/Fether#getting-started) first.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to repeat it
+    validations:
+      required: true
+  - type: input
+    id: fether
+    attributes:
+      label: Fether version
+      description: Settings › About
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: iPhone and iOS version
+    validations:
+      required: true
+  - type: input
+    id: robot
+    attributes:
+      label: Robot
+      description: Systemcore hardware and image version, WPILib version, and robot code language
+  - type: input
+    id: input
+    attributes:
+      label: Input
+      description: Touch, or which game controller and whether it is on USB or Bluetooth
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: From the Log tab, with Share. Remove passwords and anything private.
+      render: text

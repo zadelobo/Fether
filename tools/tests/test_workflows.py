@@ -183,6 +183,12 @@ def test_the_daemon_runs_as_x86_64(check, monkeypatch, tmp_path):
     assert cmds[-1] == ["docker", "pull", "-q", "--platform", "linux/amd64", check.TRIXIE]
 
 
+def test_the_claude_review_skips_prs_without_secrets():
+    """A fork's PR gets no secrets, so a contributor would only see the review fail."""
+    assert FLOWS["claude-code-review"]["jobs"]["claude-review"]["if"] == (
+        "github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'")
+
+
 def test_dependabot_watches_the_actions():
     d = yaml.safe_load((ROOT / ".github/dependabot.yml").read_text())
     assert [u["package-ecosystem"] for u in d["updates"]] == ["github-actions"]

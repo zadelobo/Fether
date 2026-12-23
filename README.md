@@ -270,6 +270,10 @@ cd ios/Packages/FetherCore && swift build && swift test
 - The protocol comes from an alpha Driver Station and a beta Systemcore image; a later release may change it. If the robot stops responding after an update, capture the official Driver Station again and compare with [Driver Station protocol](#driver-station-protocol) (the fixtures and tests make a diff easy). [`tools/protocol-watch`](tools/protocol-watch/README.md) checks each new Driver Station, Systemcore image and mrclib release without a robot, by driving mrclib's simulated daemon with `fether-cli`. As of 2026-12-18 the Systemcore 2027.1 daemon still decodes every Fether input, enable, mode, descriptor and console message as before, but logged Fether's old TCP hello (`0xfe`) as `Unknown Tag 254`. The official Driver Station 2027.1.0-beta, captured on a 2027.1 robot on 2026-12-22, never sends it: it opens with the joystick descriptors (`0x12`), then `0x1b`. So Fether no longer sends the hello, for any robot (owner decision, issue #30): teams should be on Systemcore 2027.1. On a 2027.0 image this loses WPILib alerts and robot version info (prints and errors still arrive). On 2027.1 both arrive without it: the robot sent them in that capture
 - Inferred fields: control bytes 2, 4 (`0x40`) and 15, status byte 4 bits other than `0x20`, the `0x1b` liveness message, and the warning/error flag. They are sent as the official Driver Station sends them
 
+## Contributing
+
+Bug reports, fixes and robot test results are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: Fether moves real robots, so some behavior must not change. Report security and safety problems privately, as [SECURITY.md](SECURITY.md) describes.
+
 ## License
 
 Fether is licensed under the [Apache License 2.0](LICENSE). The Fether name and the feather logo are not covered by the license: if you publish a modified version, give it a different name and icon. See [NOTICE](NOTICE).
