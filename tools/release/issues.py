@@ -409,27 +409,35 @@ def publish(args):
 
 
 def set_store_block(version, text):
+    """The release's text from before, when this changed it."""
     rel = find(f"/releases/tags/v{version}")
     if not rel:
-        return
+        return None
     body, block = rel.get("body") or "", store_block(text)
     if trust.allowed(rel.get("author")) and STORE_MARK.search(body) and block not in body and "is live on the" not in body:
         gh("PATCH", f"/releases/{rel['id']}", {"body": STORE_MARK.sub(lambda _: block, body)})
         print(f"Release v{version}: {text.splitlines()[0]}")
+        return body
+    return None
 
 
 def mark_live(version):
-    set_store_block(version, f"Fether {version} is live on the [App Store]({STORE}).")
+    return set_store_block(version, f"Fether {version} is live on the [App Store]({STORE}).") is not None
 
 
 def mark_review(version, state):
     """Keeps App Review's word on the release itself, where the daily status reads it: a rejection turns the status
-    to attention, and a resubmission turns it back."""
+    to attention, and a resubmission turns it back. True when it did either: moving from one state of a normal review
+    to the next changes no color."""
     if not re.fullmatch(r"[A-Z_]+", state or ""):
-        return
+        return False
     text = (f"App Review did not approve Fether {version} ({state}). The fix is not on the App Store yet."
             if state in trust.REJECTED else submitted_text(version))
-    set_store_block(version, f"{text}\n<!-- release:review={state} -->")
+    before = set_store_block(version, f"{text}\n<!-- release:review={state} -->")
+    if before is None:
+        return False
+    was = (trust.markers(before, "release:review", r"\w+") or [""])[-1]
+    return (was in trust.REJECTED) != (state in trust.REJECTED)
 
 
 def waiting():
@@ -445,14 +453,24 @@ def pending(_args):
 
 
 def live(args):
+    """Prints changed=yes when the daily status would now read differently, so that the workflow starts the watch. Also
+    when it stops halfway: what it did before that counts."""
+    changed = []
+    try:
+        follow_store(args, changed)
+    finally:
+        out(changed="yes" if any(changed) else "no")
+
+
+def follow_store(args, changed):
     # An empty version: the App Store does not serve Fether (yet). Nothing can close, but App Review can still have
     # turned the first version down, so the rejection is handled either way.
     serves = args.version.strip()
     live_v = vtuple(serves) if serves else None
     if serves:
-        mark_live(serves)
+        changed.append(mark_live(serves))
     if args.review_version and not (live_v and live_v >= vtuple(args.review_version)):
-        mark_review(args.review_version, args.review_state)
+        changed.append(mark_review(args.review_version, args.review_state))
     for it in awaiting_issues():
         n = it["number"]
         wanted, text = awaited(it)
@@ -465,6 +483,7 @@ def live(args):
                f"**Live on the App Store**: Fether {args.version} carries the fix and is what the "
                f"[App Store]({STORE}) serves now. Automatic updates reach teams over up to 7 days; anyone can update from the App Store page now.\n\n[Workflow run]({RUN_URL})"})
             gh("PATCH", f"/issues/{n}", {"state": "closed", "state_reason": "completed"})
+            changed.append(True)
             try:
                 gh("DELETE", f"/issues/{n}/labels/{AWAITING}")
             except RuntimeError:
@@ -478,6 +497,7 @@ def live(args):
                f"on the App Store. Read Apple's message in App Store Connect, resolve it, and resubmit there; this "
                f"issue closes when {need_s} or later is live.\n\n<!-- release:rejected={need_s} -->\n\n"
                f"[Workflow run]({RUN_URL})"})
+            changed.append(True)
             print(f"#{n}: {need_s} rejected, commented")
         else:
             print(f"#{n}: waiting for {need_s}, App Store serves {serves or 'nothing'}")

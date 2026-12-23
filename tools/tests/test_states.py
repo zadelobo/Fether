@@ -153,6 +153,50 @@ def test_live_after_a_rejection(github, issues, run_report, store):
     assert run_report(status_json())["status"] == "green"
 
 
+def test_live_is_green_before_the_release_workflow_closes_the_issues(github, issues, run_report, store):
+    n = release_after_review(github, issues)
+    assert run_report(status_json())["status"] == "blue"
+    store.version = "1.0.1"
+    final = run_report(status_json())
+    assert final["status"] == "green" and final["app_store"]["awaiting"] == [] and not final["app_store"]["pending"]
+    assert github.items[n]["state"] == "open"  # closing it is release.yml's job
+
+
+def test_an_issue_waiting_for_a_later_version_is_still_blue(github, issues, run_report, store):
+    n = release_after_review(github, issues)
+    github.add_comment(n, "<!-- release:awaiting=1.0.2 -->")  # it came back, and a second fix ships
+    store.version = "1.0.1"
+    final = run_report(status_json())
+    assert final["status"] == "blue" and final["app_store"]["awaiting"][0]["version"] == "1.0.2"
+
+
+def test_the_release_workflow_says_when_the_status_changes(github, issues, capsys):
+    release_after_review(github, issues)
+
+    def news(version="", state=""):
+        capsys.readouterr()
+        issues.main(["live", "--version", version, "--review-version", "1.0.1" if state else "", "--review-state", state])
+        return capsys.readouterr().out.splitlines()[-1]
+    assert news("1.0", "WAITING_FOR_REVIEW") == news("1.0", "IN_REVIEW") == "changed=no"  # blue all along
+    assert news("1.0", "REJECTED") == "changed=yes"
+    assert news("1.0", "REJECTED") == "changed=no"
+    assert news("1.0", "WAITING_FOR_REVIEW") == "changed=yes"
+    assert news("1.0") == "changed=no"  # Apple refused the key
+    assert news("1.0.1") == "changed=yes"
+    assert news("1.0.1") == "changed=no"
+
+
+def test_what_changed_before_a_failure_still_counts(github, issues, monkeypatch, capsys):
+    release_after_review(github, issues)
+
+    def down():
+        raise RuntimeError("HTTP 502")
+    monkeypatch.setattr(issues, "awaiting_issues", down)
+    with pytest.raises(RuntimeError):
+        issues.main(["live", "--version", "1.0.1"])
+    assert capsys.readouterr().out.splitlines()[-1] == "changed=yes"
+
+
 def test_a_change_beats_a_rejection(github, issues, run_report):
     release_after_review(github, issues, "REJECTED")
     final = run_report(status_json(TAG_254))
