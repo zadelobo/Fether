@@ -360,6 +360,9 @@ final class AppModel {
 
     private var session: DriverStationSession?
     private var isActive = false
+    /// Tells the session the main thread is alive. Touches, controllers and Disable all arrive on
+    /// it, so if it freezes the session has to disable the robot by itself.
+    @ObservationIgnored private var heartbeat: Timer?
     /// Identifies the input device last used, to re-arm the zero latch when it changes.
     @ObservationIgnored private var lastDevice: String?
     @ObservationIgnored private let tap = UIImpactFeedbackGenerator(style: .light)
@@ -437,6 +440,7 @@ final class AppModel {
         pushControl()
         connectingSince = Date()
         session?.start()
+        startHeartbeat()
         pushInput()
         for g in [tap, soft, rigid, heavy] { g.prepare() }
     }
@@ -444,6 +448,8 @@ final class AppModel {
     func deactivate() {
         guard isActive else { return }
         isActive = false
+        heartbeat?.invalidate()
+        heartbeat = nil
         resetTouch()
         enabled = false // the session also forces this on the wire; keep the UI in step
         enableProgress = nil
@@ -455,16 +461,27 @@ final class AppModel {
         session.suspend { Task { @MainActor in task.end() } }
     }
 
+    private func startHeartbeat() {
+        heartbeat?.invalidate()
+        let t = Timer(timeInterval: DriverStationSession.appHeartbeatTimeout / 5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.session?.heartbeat() }
+        }
+        // Common modes: the default mode alone stops while a list scrolls.
+        RunLoop.main.add(t, forMode: .common)
+        heartbeat = t
+    }
+
     private func makeSession() -> DriverStationSession {
         let name = driverName.trimmingCharacters(in: .whitespaces)
         var descriptor = FetherGamepad.descriptor
         descriptor.name = "Fether-\(name.isEmpty ? "iPhone" : name)"
-        let s = DriverStationSession(host: host.trimmingCharacters(in: .whitespaces), descriptors: [descriptor])
+        let s = DriverStationSession(host: host.trimmingCharacters(in: .whitespaces), descriptors: [descriptor],
+                                     heartbeatTimeout: DriverStationSession.appHeartbeatTimeout)
         s.onStateChange = { [weak self] state in
             Task { @MainActor in self?.apply(state) }
         }
-        s.onForcedDisable = { [weak self] in
-            Task { @MainActor in self?.robotCodeStopped() }
+        s.onForcedDisable = { [weak self] reason in
+            Task { @MainActor in self?.forcedDisable(reason) }
         }
         // Replies arrive at 50 Hz; hop to the main actor only when what is shown changes.
         let shown = StatusFilter()
@@ -487,11 +504,14 @@ final class AppModel {
 
     /// The session has already disabled. Drop the request here too, or the UI waits on "Enabling"
     /// for a robot that was never asked again. Pushing it also cancels an Enable that raced this.
-    private func robotCodeStopped() {
+    private func forcedDisable(_ reason: DriverStationSession.ForcedDisable) {
         if enabled { enabled = false; disableHaptic() }
         enableProgress = nil
         pushControl()
-        logApp(.warn, "Robot code stopped: disabled")
+        switch reason {
+        case .robotCodeStopped: logApp(.warn, "Robot code stopped: disabled")
+        case .appStalled: logApp(.warn, "Fether stopped responding for a moment: disabled")
+        }
     }
 
     private func rebuildSession() {

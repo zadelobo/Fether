@@ -13,6 +13,8 @@ import Darwin
 /// - Every (re)connect, a lost connection, robot code stopping and `suspend()` force enabled off
 ///   and re-arm the neutral latch, so the driver must enable again and a held stick sends zero
 ///   until released. (The daemon itself keeps a robot enabled through a robot-code restart.)
+/// - With `heartbeatTimeout` set, Enabled is forced off when `heartbeat()` stops coming. The loop runs
+///   on its own queue, so without this a frozen app would keep sending Enabled and the last stick values.
 /// - The encoder cannot set the restart/reboot request bits, FMS, timed match or e-stop.
 ///
 /// All state lives on `queue`; public methods are safe to call from any thread.
@@ -22,6 +24,12 @@ public final class DriverStationSession: @unchecked Sendable {
     public static let statusTimeout: TimeInterval = 0.5
     /// Enabled is only sent if a reply arrived at most this long ago.
     public static let enableWindow: TimeInterval = 0.25
+    /// The app's `heartbeatTimeout`: how long the thread that handles touches, controllers and
+    /// Disable may be stuck before the session disables. It should beat several times faster.
+    public static let appHeartbeatTimeout: TimeInterval = 0.25
+    /// After a stall, enabling stays off until the heartbeat has been steady this long, so taps
+    /// that queued up during the freeze cannot enable the robot when they are delivered.
+    public static let stallSettle: TimeInterval = 0.5
     static let timeTagInterval: Int64 = 500_000
     /// The local UDP port. MrcCommDaemon treats a packet from a different source port as a
     /// second Driver Station and ignores it until the first has been silent for 5 s, so a
@@ -35,10 +43,18 @@ public final class DriverStationSession: @unchecked Sendable {
 
     /// Called on `queue`.
     public var onStateChange: (@Sendable (ConnectionState) -> Void)?
-    /// The session turned Enabled off by itself while staying connected (robot code stopped), so
-    /// whoever shows the request must drop it too. Called on `queue`; not called for connection
-    /// changes, which `onStateChange` reports.
-    public var onForcedDisable: (@Sendable () -> Void)?
+    /// Why the session turned Enabled off by itself while staying connected.
+    public enum ForcedDisable: Sendable {
+        /// The robot program stopped or restarted.
+        case robotCodeStopped
+        /// `heartbeat()` stopped coming: nothing could have changed the input or disabled.
+        case appStalled
+    }
+
+    /// The session turned Enabled off by itself while staying connected, so whoever shows the
+    /// request must drop it too. Called on `queue`; not called for connection changes, which
+    /// `onStateChange` reports.
+    public var onForcedDisable: (@Sendable (ForcedDisable) -> Void)?
     /// Every robot reply; called on `queue`.
     public var onStatus: (@Sendable (DSStatus) -> Void)?
     /// New robot console lines (prints, warnings, errors, alerts), once each; called on `queue`.
@@ -55,6 +71,9 @@ public final class DriverStationSession: @unchecked Sendable {
     private let udpPort: UInt16
     private let tcpPort: UInt16
     private let localPort: UInt16
+    private let heartbeatTimeout: TimeInterval?
+    private let beat = HeartbeatBox()
+    private var stalledAt: Int64?
     private var udp: Int32 = -1
     private var readSource: DispatchSourceRead?
     private var timer: DispatchSourceTimer?
@@ -74,7 +93,9 @@ public final class DriverStationSession: @unchecked Sendable {
     public init(host: String, input: InputBox = InputBox(), control: ControlBox = ControlBox(),
                 descriptors: [DSJoystickDescriptor] = [FetherGamepad.descriptor],
                 udpPort: UInt16 = DSWire.udpPort, tcpPort: UInt16 = DSWire.tcpPort,
-                localUDPPort: UInt16 = DriverStationSession.localUDPPort) {
+                localUDPPort: UInt16 = DriverStationSession.localUDPPort,
+                heartbeatTimeout: TimeInterval? = nil) {
+        self.heartbeatTimeout = heartbeatTimeout
         self.host = host
         self.localPort = localUDPPort
         self.udpPort = udpPort
@@ -84,11 +105,17 @@ public final class DriverStationSession: @unchecked Sendable {
         self.descriptors = descriptors
     }
 
+    /// Says that the thread handling the driver's input is alive. Call it from that thread, several
+    /// times per `heartbeatTimeout`. Does nothing when no timeout was set.
+    public func heartbeat() { beat.beat() }
+
     /// Opens the sockets and starts the 50 Hz loop.
     public func start() {
         queue.async { [self] in
             guard !active else { return }
             active = true
+            beat.beat()
+            stalledAt = nil
             control.disable()
             latch.arm()
             setState(.connecting)
@@ -158,12 +185,26 @@ public final class DriverStationSession: @unchecked Sendable {
             setState(.connecting)
             address = nil // the robot may have moved (DHCP, network change)
         }
+        checkHeartbeat(now: now)
         guard address != nil else { resolve(now: now); return }
         let fresh = lastReplyAt.map { now - $0 <= Int64(Self.enableWindow * 1e6) } ?? false
         let c = control.current
         var timeTag: UInt64?
         if now - lastTimeTag >= Self.timeTagInterval { timeTag = UInt64(now); lastTimeTag = now }
         send(enabled: c.enabled && state.isConnected && fresh, input: latch.filter(input.current), timeTag: timeTag)
+    }
+
+    /// Forces Enabled off while the driver's side is stuck, and until it has recovered for `stallSettle`.
+    private func checkHeartbeat(now: Int64) {
+        guard let heartbeatTimeout else { return }
+        if now - beat.last > Int64(heartbeatTimeout * 1e6) { stalledAt = now }
+        guard let stalledAt else { return }
+        if now - stalledAt > Int64(Self.stallSettle * 1e6) { self.stalledAt = nil; return }
+        guard control.current.enabled else { return }
+        control.disable()
+        latch.arm()
+        onLog?("app stopped responding: disabled")
+        onForcedDisable?(.appStalled)
     }
 
     private func send(enabled: Bool, input: InputSnapshot, timeTag: UInt64?) {
@@ -202,7 +243,7 @@ public final class DriverStationSession: @unchecked Sendable {
             control.disable()
             latch.arm()
             onLog?("robot code stopped: disabled")
-            onForcedDisable?()
+            onForcedDisable?(.robotCodeStopped)
         }
         let next = ConnectionState.connected(rttMillis: rttMillis)
         if next != state { setState(next) }
@@ -268,6 +309,15 @@ public final class DriverStationSession: @unchecked Sendable {
             }
         }
     }
+}
+
+/// When `heartbeat()` was last called. Written by the app's main thread, read by the session's queue.
+private final class HeartbeatBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = MonotonicClock.nowMicros()
+
+    var last: Int64 { lock.lock(); defer { lock.unlock() }; return value }
+    func beat() { let now = MonotonicClock.nowMicros(); lock.lock(); value = now; lock.unlock() }
 }
 
 /// The TCP 1740 console connection, on its own thread: connect, send the connect sequence,

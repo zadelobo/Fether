@@ -10,9 +10,9 @@ Thanks for helping. Fether enables and drives real robots, so a small change can
 
 ## Safety rules
 
-The five layers in the README's [Safety model](README.md#safety-model) must keep working. A PR may not:
+The six layers in the README's [Safety model](README.md#safety-model) must keep working. A PR may not:
 
-- Send Enabled without a fresh reply from the robot, or keep it on after a reconnect, a lost link, a mode change, robot code stopping, or the app leaving the foreground
+- Send Enabled without a fresh reply from the robot, or keep it on after a reconnect, a lost link, a mode change, robot code stopping, the app freezing, or the app leaving the foreground
 - Remove or weaken the neutral latch, the timeouts, or the disabled packet sent when the app leaves the foreground
 - Make it possible to send FMS attached, timed match, e-stop, or the restart-code and reboot requests
 - Make Disable slower or harder to reach, or make the enabled, disabled and disconnected states harder to tell apart
