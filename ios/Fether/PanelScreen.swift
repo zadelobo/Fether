@@ -522,7 +522,7 @@ struct TroubleshootingSheet: View {
                     item("Enable and disable",
                          "Enable: three fingers down and swipe up, to about half the screen. Lifting early cancels. Disable: touch with three fingers. In portrait, use the ENABLE and DISABLE buttons on the Drive tab.")
                     item("Dropped back to disabled",
-                         "Losing the connection, a reconnect, locking the phone, switching apps, and changing mode all disable the robot. If the robot stops hearing the phone, its motors cut within about 0.2 seconds.")
+                         "Losing the connection, a reconnect, locking the phone, switching apps, changing mode, and Fether freezing for a moment all disable the robot. If the robot stops hearing the phone, its motors cut within about 0.2 seconds.")
                     item("Touch input does nothing in portrait",
                          "The touch pad is only on screen in landscape. A game controller still drives in portrait.")
                     item("Robot ignores a held stick",

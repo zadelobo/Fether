@@ -147,8 +147,9 @@ final class DriverStationSessionTests: XCTestCase {
         XCTAssertTrue(cond(), "timed out waiting for \(what)")
     }
 
-    func makeSession(_ robot: FakeRobot, _ rec: Recorder) -> DriverStationSession {
-        let s = DriverStationSession(host: "127.0.0.1", udpPort: robot.udpPort, tcpPort: robot.tcpPort, localUDPPort: 0)
+    func makeSession(_ robot: FakeRobot, _ rec: Recorder, heartbeatTimeout: TimeInterval? = nil) -> DriverStationSession {
+        let s = DriverStationSession(host: "127.0.0.1", udpPort: robot.udpPort, tcpPort: robot.tcpPort, localUDPPort: 0,
+                                     heartbeatTimeout: heartbeatTimeout)
         s.onStateChange = { rec.add($0) }
         s.onConsole = { rec.add($0, $1) }
         return s
@@ -211,7 +212,7 @@ final class DriverStationSessionTests: XCTestCase {
         let s = makeSession(robot, rec)
         let told = expectation(description: "told about the forced disable, once")
         told.assertForOverFulfill = true
-        s.onForcedDisable = { told.fulfill() }
+        s.onForcedDisable = { XCTAssertEqual($0, .robotCodeStopped); told.fulfill() }
         s.start()
         wait("connected") { rec.connected }
         s.control.set(ControlState(mode: .teleop, enabled: true))
@@ -224,6 +225,74 @@ final class DriverStationSessionTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.2)
         XCTAssertFalse(robot.packets.suffix(5).contains(where: enabledBit), "stays disabled for the new program")
         XCTAssertTrue(rec.connected)
+        let done = expectation(description: "suspended")
+        s.suspend { done.fulfill() }
+        wait(for: [done], timeout: 2)
+    }
+
+    /// Calls `heartbeat()` from its own thread, like the app's main thread, until frozen.
+    final class Beater: @unchecked Sendable {
+        private let lock = NSLock()
+        private var beating = true, running = true
+        init(_ s: DriverStationSession) {
+            Thread.detachNewThread { [self] in
+                while true {
+                    lock.lock(); let b = beating, r = running; lock.unlock()
+                    guard r else { return }
+                    if b { s.heartbeat() }
+                    Thread.sleep(forTimeInterval: 0.05)
+                }
+            }
+        }
+        func setBeating(_ b: Bool) { lock.lock(); beating = b; lock.unlock() }
+        func stop() { lock.lock(); running = false; lock.unlock() }
+    }
+
+    func testFrozenAppDisablesAndStaysDisabled() {
+        let robot = FakeRobot(); defer { robot.close() }
+        let rec = Recorder()
+        let s = makeSession(robot, rec, heartbeatTimeout: DriverStationSession.appHeartbeatTimeout)
+        let told = expectation(description: "told: the freeze, then the queued Enable")
+        told.expectedFulfillmentCount = 2
+        s.onForcedDisable = { XCTAssertEqual($0, .appStalled); told.fulfill() }
+        let app = Beater(s); defer { app.stop() }
+        s.start()
+        wait("connected") { rec.connected }
+        s.input.set(InputSnapshot(axes: [0, 0, 0, 0])) // neutral, releases the latch
+        s.control.set(ControlState(mode: .teleop, enabled: true))
+        Thread.sleep(forTimeInterval: 0.1)
+        s.input.set(InputSnapshot(axes: [0, -1, 0, 0]))
+        func axesZero(_ p: [UInt8]) -> Bool {
+            DSWire.tags(p[32...])!.first { $0.id == 0x2c }!.payload.dropFirst().prefix(12).allSatisfy { $0 == 0 }
+        }
+        wait("driving") { robot.packets.last.map { self.enabledBit($0) && !axesZero($0) } ?? false }
+        // A live app stays enabled, well past the timeout.
+        let n = robot.packets.count
+        Thread.sleep(forTimeInterval: 0.6)
+        XCTAssertTrue(robot.packets[n...].allSatisfy(enabledBit), "stays enabled while the app is alive")
+
+        // It freezes with the stick held forward.
+        app.setBeating(false)
+        let frozen = Date()
+        wait("disabled on the wire", timeout: 1) { !(robot.packets.last.map(enabledBit) ?? true) }
+        XCTAssertLessThan(Date().timeIntervalSince(frozen), DriverStationSession.appHeartbeatTimeout + 0.1)
+        wait("zero sticks", timeout: 1) { robot.packets.last.map(axesZero) ?? false }
+        XCTAssertFalse(s.control.current.enabled)
+        XCTAssertTrue(rec.connected, "the link itself is fine")
+
+        // It thaws, and an Enable tapped during the freeze arrives at once: ignored.
+        let thawed = robot.packets.count
+        app.setBeating(true)
+        Thread.sleep(forTimeInterval: 0.1)
+        s.control.set(ControlState(mode: .teleop, enabled: true))
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertFalse(robot.packets[thawed...].contains(where: enabledBit), "a queued Enable does nothing")
+        wait(for: [told], timeout: 2)
+
+        // Enabling on purpose works again, and the held stick still waits for neutral.
+        s.control.set(ControlState(mode: .teleop, enabled: true))
+        wait("enabled again") { robot.packets.last.map(enabledBit) ?? false }
+        XCTAssertTrue(axesZero(robot.packets.last!))
         let done = expectation(description: "suspended")
         s.suspend { done.fulfill() }
         wait(for: [done], timeout: 2)
