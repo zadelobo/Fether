@@ -1,4 +1,6 @@
-// Fether adoption counter: one row per (program, team), nothing else.
+// Fether adoption counter: one row per (program, team) with how many times it was reported, nothing else.
+// The app reports a team once per install, so that number is about how many installs the team has.
+// The website reads the same rows.
 // No IP, user agent, device ID or request log is stored.
 
 const MAX_TEAM = { FRC: 25599, FTC: 99999 };
@@ -19,16 +21,17 @@ const PRIVACY_HTML = `<!doctype html>
 </head>
 <body>
 <h1>Fether Privacy Policy</h1>
-<p>Last updated December 15, 2026.</p>
+<p>Last updated December 24, 2026.</p>
 
 <p>Fether is a driver station for FIRST robots. It talks to your robot over your local network, and almost
 everything it does stays between your phone and your robot.</p>
 
 <h2>What Fether collects</h2>
 <p>When you enter your team, Fether sends two values to its developer: your program (FRC or FTC) and your
-team number. This is used only to count how many teams use Fether. It is sent once per team number, and
-you can turn it off with <em>Count My Team</em> in Settings.</p>
-<p>The server stores the program, the team number and the date it was first seen. It does not store your IP
+team number. This is used to count how many teams use Fether and about how many installs each team has. It is
+sent once per team number, and you can turn it off with <em>Count My Team</em> in Settings.</p>
+<p>The server stores the program, the team number, the date it was first seen and how many times it was sent.
+Fether's website can show the programs, team numbers and counts publicly. The server does not store your IP
 address, device identifiers, name, location or anything about your robot, and request logging is off.
 Team numbers are public information, and the data is not linked to you or your device.</p>
 
@@ -39,11 +42,11 @@ connection, controller input and robot logs go only to your robot on the local n
 the network name and never reads or stores where you are.</p>
 
 <h2>What Fether doesn't do</h2>
-<p>No accounts, no ads, no analytics or tracking SDKs, no tracking across apps or websites, and no selling or
-sharing of data with anyone.</p>
+<p>No accounts, no ads, no analytics or tracking SDKs, no tracking across apps or websites, no selling of
+data, and no sharing of it beyond the team numbers and counts described above.</p>
 
 <h2>Removing your team</h2>
-<p>To have a team number removed from the count, open an issue at
+<p>To have a team number removed from the count and the website, open an issue at
 <a href="https://github.com/zadelobo/Fether/issues">github.com/zadelobo/Fether</a>.</p>
 
 <h2>Changes</h2>
@@ -89,7 +92,8 @@ export default {
     }
 
     await env.DB.prepare(
-      "INSERT OR IGNORE INTO teams (program, team, first_seen) VALUES (?1, ?2, date('now'))",
+      `INSERT INTO teams (program, team, first_seen, installs) VALUES (?1, ?2, date('now'), 1)
+       ON CONFLICT (program, team) DO UPDATE SET installs = installs + 1`,
     )
       .bind(program, team)
       .run();
