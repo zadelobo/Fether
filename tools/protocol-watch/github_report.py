@@ -16,7 +16,7 @@ Reads the check's status.json (green, red when a fix is needed, or unknown) and,
 the open fix PR (branch protocol-watch/...) and pr-status.json, the check run on that PR's branch.
 Writes final.json: status.json plus "github": {"issue", "pr", ...}, the final color, and "app_store": where the
 fix stands on the App Store, from public traces only (the App Store lookup, the GitHub releases and the
-awaiting-release issues that .github/workflows/release.yml keeps). The App Store Connect key stays with that workflow.
+awaiting-release issues that .github/workflows/release.yml and app-store-check.yml keep). The App Store Connect key stays with that workflow.
 
     github_report.py report --status status.json [--pr-status pr-status.json --pr-sha SHA] [--prev prev.json] --out final.json
         --pr-sha is the commit pr-status.json graded: a PR that has moved on since counts as not graded
@@ -388,7 +388,7 @@ def app_store() -> dict:
     is_live = lambda v: bool(v) and live_v is not None and live_v >= vtuple(v)
     rel = next((r for r in gh_list("/releases") if not r["draft"] and trust.allowed(r.get("author"))
                 and re.fullmatch(r"v\d+\.\d+(\.\d+)?", r["tag_name"])), None)
-    review = None  # what App Review last said about the newest release, which release.yml's live job writes there
+    review = None  # what App Review last said about the newest release, which app-store-check.yml writes there
     if rel:
         body, version = rel.get("body") or "", rel["tag_name"][1:]
         review = (trust.markers(body, "release:review", r"\w+") or [None])[-1]
@@ -406,7 +406,7 @@ def app_store() -> dict:
             continue
         want = trust.markers(thread_text(it), "release:awaiting", r"[0-9.]+")
         said_rejected += trust.markers(thread_text(it), "release:rejected", r"[0-9.]+")
-        # Live already: only release.yml still has to close it, which must not hold the color back.
+        # Live already: only app-store-check.yml still has to close it, which must not hold the color back.
         if want and is_live(max(want, key=vtuple)):
             continue
         out["awaiting"].append({"number": it["number"], "url": it["html_url"], "title": it["title"],
@@ -602,7 +602,7 @@ def report(args) -> int:
         # Until the release has labelled them awaiting-release, the issues a merged fix refers to stay open too.
         in_release = set((store.get("shipping") or {}).get("issues") or [])
         for it in open_issues:
-            # A merged fix's issue stays open until the fix is live on the App Store (.github/workflows/release.yml).
+            # A merged fix's issue stays open until the fix is live on the App Store (.github/workflows/app-store-check.yml).
             if AWAITING in {l["name"] for l in it.get("labels", [])} or it["number"] in in_release:
                 continue
             marks = markers(it, "finding")

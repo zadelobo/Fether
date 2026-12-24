@@ -11,6 +11,9 @@ from conftest import RELEASE, ROOT, load
 
 FLOW = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
 JOBS = FLOW["jobs"]
+CHECK = yaml.safe_load((ROOT / ".github/workflows/app-store-check.yml").read_text())
+CHECK_JOBS = CHECK["jobs"]
+ALL_JOBS = {**JOBS, **CHECK_JOBS}
 
 
 @pytest.fixture
@@ -506,7 +509,7 @@ def test_holding_twice_comments_once(github, issues):
     assert len(github.bodies(n)) == 1 and "awaiting-release" in github.label_names(n)
 
 
-# ---------------------------------------------------------------- release.yml
+# ---------------------------------------------------------------- release.yml and app-store-check.yml
 
 STEPS = [s.get("name", s.get("uses", s.get("run"))) for s in JOBS["release"]["steps"]]
 KEYS = ("ASC_KEY_P8", "ASC_ISSUER_ID", "APPLE_TEAM_ID")
@@ -531,16 +534,16 @@ def test_the_failure_is_recorded_on_cancel_too():
 
 
 def test_the_apple_key_reaches_only_the_steps_that_call_apple():
-    got = {(j, s.get("name")) for j, job in JOBS.items() for s in job["steps"] if any(k in json.dumps(s) for k in ("secrets.ASC", "secrets.APPLE"))}
+    got = {(j, s.get("name")) for j, job in ALL_JOBS.items() for s in job["steps"] if any(k in json.dumps(s) for k in ("secrets.ASC", "secrets.APPLE"))}
     assert got == {("release", "Version"), ("release", "Archive"), ("release", "Export and upload"), ("release", "Submit for review"),
                    ("live", "What the App Store serves, and what App Review says")}
-    for job in JOBS.values():
+    for job in ALL_JOBS.values():
         assert "secrets." not in json.dumps(job.get("env", {}))
-    assert "secrets." not in json.dumps(FLOW["env"])
+    assert "secrets." not in json.dumps([FLOW["env"], CHECK["env"]])
 
 
 def test_no_step_has_both_the_apple_key_and_a_github_token():
-    for job in JOBS.values():
+    for job in ALL_JOBS.values():
         for s in job["steps"]:
             assert not ("secrets.ASC" in json.dumps(s) and "GITHUB_TOKEN" in json.dumps(s))
 
@@ -552,20 +555,20 @@ def test_the_key_file_is_removed_by_the_step_that_wrote_it():
 
 
 def test_environments_and_permissions():
-    assert {j: v.get("environment") for j, v in JOBS.items()} == {"gate": None, "notes": None, "release": "app-store", "live": "app-store-read",
-                                                                 "watch-merge": None, "watch-release": None}
+    assert {j: v.get("environment") for j, v in ALL_JOBS.items()} == {
+        "gate": None, "notes": None, "release": "app-store", "watch-merge": None, "watch-release": None,
+        "live": "app-store-read", "watch-live": None}
     assert {j: v["permissions"] for j, v in JOBS.items()} == {
         "gate": {"contents": "read", "issues": "write", "pull-requests": "write", "statuses": "write"},
         "notes": {"contents": "read"},
         "release": {"contents": "write", "issues": "write", "pull-requests": "read", "statuses": "write"},
-        "live": {"contents": "write", "issues": "write"},
         "watch-merge": {"actions": "write"}, "watch-release": {"actions": "write"}}
     assert FLOW["permissions"] == {} and JOBS["release"]["if"] == "needs.gate.outputs.release == 'yes'"
 
 
 def when(job, event, inputs=None, **needs):
     """Evaluates a job's if: as GitHub would. needs maps a job to its result, or to (result, outputs)."""
-    expr = " ".join(JOBS[job]["if"].split()).replace("always()", "True").replace("&&", " and ").replace("||", " or ")
+    expr = " ".join(ALL_JOBS[job]["if"].split()).replace("always()", "True").replace("&&", " and ").replace("||", " or ")
     expr = re.sub(r"!(?!=)", " not ", expr)
 
     def value(m):
@@ -586,32 +589,46 @@ def test_a_merged_or_refused_fix_starts_the_watch_before_the_approval():
     assert when("watch-merge", "push", gate="failure")
     assert not when("watch-merge", "push", gate="success")  # any other push to main
     assert not when("watch-merge", "workflow_dispatch", gate="failure")
-    assert not when("watch-merge", "schedule")
 
 
-def test_a_release_or_news_from_the_app_store_starts_the_watch():
-    assert set(JOBS["watch-release"]["needs"]) == {"release", "live"}
+def test_a_release_starts_the_watch():
+    assert JOBS["watch-release"]["needs"] == "release"
     for result in ("success", "failure", "cancelled"):
         assert when("watch-release", "push", release=result)
         assert when("watch-release", "workflow_dispatch", {"dry_run": False}, release=result)
         assert not when("watch-release", "workflow_dispatch", {"dry_run": True}, release=result)
-        assert when("watch-release", "schedule", live=(result, {"changed": "yes"}))
-        assert not when("watch-release", "schedule", live=(result, {"changed": "no"}))
     assert not when("watch-release", "push")
-    assert not when("watch-release", "schedule", live="success")  # nothing was waiting
+
+
+def test_news_from_the_app_store_starts_the_watch():
+    assert CHECK_JOBS["watch-live"]["needs"] == "live"
+    for event in ("workflow_dispatch", "schedule"):
+        for result in ("success", "failure", "cancelled"):
+            assert when("watch-live", event, live=(result, {"changed": "yes"}))
+            assert not when("watch-live", event, live=(result, {"changed": "no"}))
+        assert not when("watch-live", event, live="success")  # nothing was waiting
+
+
+def test_what_starts_the_app_store_check():
+    # The site's Worker names this file and sends no inputs. The schedule is the backup.
+    assert CHECK[True] == {"workflow_dispatch": None, "schedule": [{"cron": "23 */2 * * *"}]}
+    assert "if" not in CHECK_JOBS["live"]  # the same work, however it was started
+    assert CHECK["concurrency"] == {"group": "app-store-check", "cancel-in-progress": False}
+    assert CHECK["permissions"] == {} and CHECK["env"] == FLOW["env"]
+    assert set(FLOW[True]) == {"push", "workflow_dispatch"}  # starting the check can never start a release
 
 
 def test_how_the_watch_is_started():
-    for job in ("watch-merge", "watch-release"):
-        s, = JOBS[job]["steps"]
+    for job in ("watch-merge", "watch-release", "watch-live"):
+        s, = ALL_JOBS[job]["steps"]
         assert s["run"] == 'gh workflow run protocol-watch.yml --repo "$GITHUB_REPOSITORY" --ref main -f test=false'
-        assert "secrets." not in json.dumps(JOBS[job])
+        assert "secrets." not in json.dumps(ALL_JOBS[job])
 
 
 def test_a_refused_apple_key_still_closes_what_is_live():
-    live = {s.get("id"): s for s in JOBS["live"]["steps"]}
+    live = {s.get("id"): s for s in CHECK_JOBS["live"]["steps"]}
     assert live["store"]["continue-on-error"] is True and "steps.store" not in live["close"]["if"]
-    last = JOBS["live"]["steps"][-1]  # and the job is red all the same
+    last = CHECK_JOBS["live"]["steps"][-1]  # and the job is red all the same
     assert last["if"] == "always() && steps.store.outcome == 'failure'" and "exit 1" in last["run"]
 
 
@@ -620,7 +637,7 @@ def test_only_the_answer_of_the_live_step_becomes_an_output(tmp_path, code):
     """GitHub refuses an output file with any other line in it, such as "#30: closed"."""
     (tmp_path / "python3").write_text(f"#!/bin/bash\necho '#30: closed, 1.1.0 is live'\necho changed=yes\nexit {code}\n")
     (tmp_path / "python3").chmod(0o755)
-    step = next(s for s in JOBS["live"]["steps"] if s.get("id") == "close")
+    step = next(s for s in CHECK_JOBS["live"]["steps"] if s.get("id") == "close")
     got = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], capture_output=True, text=True, env={
         **os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(tmp_path / "out"),
         "LIVE": "1.1.0", "REVIEW_VERSION": "", "REVIEW_STATE": ""})
@@ -644,11 +661,12 @@ def test_the_tools_are_pinned():
     # Every line is a comment, a pin or a hash. One stray line and pip installs nothing, first noticed in a release.
     for line in req.splitlines():
         assert re.fullmatch(r"#.*|[a-z0-9-]+==\d[\d.]*( ;.*)? \\|    --hash=sha256:[0-9a-f]{64}( \\)?|    # via.*|\s*", line), line
-    text = (ROOT / ".github/workflows/release.yml").read_text()
-    assert "brew install" not in text and text.count("--require-hashes") == 2
+    for flow in ("release", "app-store-check"):
+        text = (ROOT / f".github/workflows/{flow}.yml").read_text()
+        assert "brew install" not in text and text.count("--require-hashes") == 1
     assert re.search(r"VERSION=\d+\.\d+\.\d+ SHA=[0-9a-f]{64}", (RELEASE / "install_xcodegen.sh").read_text())
 
 
-@pytest.mark.parametrize("flow", ["release", "protocol-watch"])
+@pytest.mark.parametrize("flow", ["release", "app-store-check", "protocol-watch"])
 def test_a_script_piped_into_tee_still_fails_the_step(flow):
     assert yaml.safe_load((ROOT / f".github/workflows/{flow}.yml").read_text())["defaults"]["run"]["shell"] == "bash"

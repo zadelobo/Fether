@@ -23,7 +23,8 @@ on:
     # 45 minutes before the widget's 5:52 run, all year. GitHub can start a scheduled run late, even by hours.
     - cron: "7 5 * * *"
       timezone: America/Chicago
-  # Also how fix-command.yml starts a run for a /fix comment, and release.yml when a fix moves towards the App Store.
+  # Also how fix-command.yml starts a run for a /fix comment, and release.yml and
+  # app-store-check.yml when a fix moves towards the App Store.
   workflow_dispatch:
     inputs:
       test:

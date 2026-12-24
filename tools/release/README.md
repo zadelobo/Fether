@@ -1,26 +1,30 @@
 # Release
 
-`.github/workflows/release.yml` ships protocol-watch fixes to the App Store and closes their issues once the fix is live, so a finding is resolved when teams can download the fix, not when it reaches `main`.
+`.github/workflows/release.yml` ships protocol-watch fixes to the App Store, and `.github/workflows/app-store-check.yml` closes their issues once the fix is live, so a finding is resolved when teams can download the fix, not when it reaches `main`.
 
 ## What happens
 
-| Event | What the workflow does |
+| Event | What the workflows do |
 | --- | --- |
 | You merge a `protocol-watch/fix-*` PR that changes the app (anything under `ios/`) | The gate checks that you tested it on a robot (below). Then the release waits for your approval in the `app-store` environment, and runs the steps below |
 | You merge a `protocol-watch/fix-*` PR that does not change the app | Closes its issues: there is nothing to ship. If it is labelled `needs-robot-test`, it passes the gate first |
 | Any other push to `main` | Nothing |
-| Every two hours, while a shipped fix is waiting (otherwise the run stops after one quick check) | Reads the version the public App Store lookup serves (`itunes.apple.com/lookup`, US storefront). Closes each `awaiting-release` issue whose version is at or below it, and changes that version's GitHub release to "live on the App Store". Writes App Review's state on the GitHub release, and comments once on the issues if it rejected the version, also while the store serves nothing yet. If Apple refuses the key, what is live is still closed and marked, and the job fails |
-| Run by hand (Actions, Release, Run workflow) | With **dry run** ticked (the default): archive and sign only, to check signing. Unticked: a full release of `main`, through the same gate |
+| Every two hours (`app-store-check.yml`), while a shipped fix is waiting (otherwise the run stops after one quick check) | Reads the version the public App Store lookup serves (`itunes.apple.com/lookup`, US storefront). Closes each `awaiting-release` issue whose version is at or below it, and changes that version's GitHub release to "live on the App Store". Writes App Review's state on the GitHub release, and comments once on the issues if it rejected the version, also while the store serves nothing yet. If Apple refuses the key, what is live is still closed and marked, and the job fails |
+| Release run by hand (Actions, Release, Run workflow) | With **dry run** ticked (the default): archive and sign only, to check signing. Unticked: a full release of `main`, through the same gate |
 
-The workflow also starts the protocol watch, so that https://fether.zadelobo.com/status follows within minutes instead of the next morning, when:
+The workflows also start the protocol watch, so that https://fether.zadelobo.com/status follows within minutes instead of the next morning, when:
 
 - a fix PR is merged, or the gate refuses it (`watch-merge`, before your approval)
 - the release job ends, submitted or failed, but not a dry run (`watch-release`)
-- the two-hourly check finds a version live or rejected, or resubmitted after a rejection (`watch-release`). GitHub often starts that check hours late
+- the two-hourly check finds a version live or rejected, or resubmitted after a rejection (`watch-live`)
 
-Those two jobs can start workflows and nothing else.
+Those three jobs can start workflows and nothing else.
 
 Only PRs that count as fix PRs in `../protocol-watch/trust.py` start a release: from this repository, by an allowlisted author.
+
+### Who starts the two-hourly check
+
+The site's Worker does, from a Cloudflare Cron Trigger (`worker/app-store-check.ts` in `fether-site`; its README has the token). GitHub's own schedule cannot be relied on: from December 20 to 24, 2026 it started 15 of about 54 runs, 3.5 to 10 hours apart, and a dropped run leaves no trace. The schedule in `app-store-check.yml` stays as a backup. To check at once, run **App Store check** by hand: it takes no inputs and ships nothing.
 
 ## The gate
 
@@ -76,7 +80,7 @@ Two App Store Connect API keys (Users and Access, Integrations, App Store Connec
 
 Secrets in both: `ASC_KEY_P8` (the whole text of `AuthKey_<KEY ID>.p8`, including the BEGIN and END lines) and `ASC_ISSUER_ID` (shown above the key list). In `app-store` also `APPLE_TEAM_ID` (the 10-character team ID, under Membership details). A variable `ASC_KEY_ID` in each names its key; without one the workflow uses `VYUCJU3KXA`. The app's Apple ID (`6848372530`) is set in the workflow.
 
-Without its secrets the `live` job still closes issues, from the public lookup, but reports no rejection.
+Without its secrets the `live` job of `app-store-check.yml` still closes issues, from the public lookup, but reports no rejection.
 
 The key reaches only the steps that call Apple: version, archive, export and upload, and submit; and in `live`, one step. No step has it together with a GitHub token. The archive step compiles the app while the key file is on the machine, which is one more reason to read the commit list before you approve.
 

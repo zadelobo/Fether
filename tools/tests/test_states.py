@@ -171,7 +171,7 @@ def test_live_is_green_before_the_release_workflow_closes_the_issues(github, iss
     store.version = "1.0.1"
     final = run_report(status_json())
     assert final["status"] == "green" and final["app_store"]["awaiting"] == [] and not final["app_store"]["pending"]
-    assert github.items[n]["state"] == "open"  # closing it is release.yml's job
+    assert github.items[n]["state"] == "open"  # closing it is app-store-check.yml's job
 
 
 def test_an_issue_waiting_for_a_later_version_is_still_blue(github, issues, run_report, store):

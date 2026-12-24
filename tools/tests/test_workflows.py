@@ -17,6 +17,7 @@ PERMISSIONS = {
         "open-pr": {"contents": "write", "pull-requests": "write"}, "grade-pr": READ,
         "report": {**READ, "issues": "write", "pull-requests": "write"}, "publish": {"id-token": "write"},
         "self-test": {"contents": "write", "issues": "write", "pull-requests": "write"}},
+    "app-store-check": {"live": {"contents": "write", "issues": "write"}, "watch-live": {"actions": "write"}},
     "fix-command": {"start": {"actions": "write", "issues": "write"}},
     "ci": {"tools": READ, "lint": READ, "swift-test": READ, "app-build": READ},
     # These two exchange the token for the Claude App's, which is how they comment. The site's Worker refuses it.

@@ -1,0 +1,100 @@
+# Is a shipped fix live on the App Store, or did App Review reject it? See tools/release/README.md.
+#
+# - live: only while a shipped fix waits: closes the issues whose fix the App Store serves, and keeps App Review's
+#   answer on the GitHub release.
+# - watch-live: starts the protocol watch when that changes what the status page says.
+#
+# The site's Worker starts this every two hours (worker/app-store-check.ts in fether-site), because GitHub drops most
+# runs of a two-hourly schedule. GitHub's own schedule stays as a backup, for when the Worker or its token fails.
+# A run with nothing to do stops after one quick check, so running twice costs nothing.
+name: App Store check
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 */2 * * *"
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash # with pipefail, which the default shell lacks: a script piped into tee must still fail
+
+# The two ways to start it can meet. One after the other, so that an issue gets one comment.
+concurrency:
+  group: app-store-check
+  cancel-in-progress: false
+
+env:
+  ASC_APP_ID: "6848372530"
+  FETHER_BOT_LOGIN: ${{ vars.FETHER_BOT_LOGIN }}
+
+jobs:
+  live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Its own environment, with a key that only reads, so that app-store can require your approval.
+    environment: app-store-read
+    permissions:
+      contents: write # to mark the GitHub release
+      issues: write
+    outputs:
+      changed: ${{ steps.close.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Anything waiting on the App Store?
+        # Nothing has shipped since the last check: stop here, quietly.
+        id: wait
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/release/issues.py pending | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.wait.outputs.waiting == 'yes'
+        with:
+          python-version: "3.13"
+      - run: pip install -q --require-hashes -r tools/release/requirements.txt
+        if: steps.wait.outputs.waiting == 'yes'
+      - name: What the App Store serves, and what App Review says
+        # The live version comes from a public lookup, before the key is used. If Apple refuses the key, the step below
+        # still closes what is live, and the last step fails the job.
+        id: store
+        continue-on-error: true
+        if: steps.wait.outputs.waiting == 'yes'
+        env:
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID || 'VYUCJU3KXA' }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          python3 tools/release/asc.py store-state | tee -a "$GITHUB_OUTPUT"
+      - name: Close the issues whose fix is live, mark its release
+        id: close
+        if: steps.wait.outputs.waiting == 'yes'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LIVE: ${{ steps.store.outputs.live }}
+          REVIEW_VERSION: ${{ steps.store.outputs.review_version }}
+          REVIEW_STATE: ${{ steps.store.outputs.review_state }}
+        run: |
+          python3 tools/release/issues.py live --version "$LIVE" --review-version "$REVIEW_VERSION" --review-state "$REVIEW_STATE" |
+            tee /dev/stderr | grep '^changed=' >> "$GITHUB_OUTPUT"
+      - name: Apple did not answer
+        if: always() && steps.store.outcome == 'failure'
+        run: |
+          echo "::error::The App Store check failed (see the step above it), so a rejection would go unnoticed. For HTTP 401, check the key in the app-store-read environment"
+          exit 1
+
+  watch-live:
+    needs: live
+    # Also when live failed: it can have closed an issue before Apple refused the key.
+    if: always() && needs.live.outputs.changed == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # to start the watch
+    steps:
+      - name: Start the protocol watch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run protocol-watch.yml --repo "$GITHUB_REPOSITORY" --ref main -f test=false
